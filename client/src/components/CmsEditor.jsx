@@ -1,8 +1,16 @@
 import { useState, useEffect } from 'react';
-import { getSiteContent, saveSiteContent, resetSiteContent } from '../api.js';
-import { BRAND_COLUMNS, BRAND_FEATURE } from '../data/nav.js';
+import { getSiteContent, saveSiteContent, resetSiteContent, fetchSiteContentFromBackend } from '../api.js';
+import {
+  BRAND_COLUMNS,
+  BRAND_FEATURE,
+  FOR_HIM_COLUMNS,
+  FOR_HIM_FEATURE,
+  FOR_HER_COLUMNS,
+  FOR_HER_FEATURE
+} from '../data/nav.js';
 import { ShieldIcon, TruckIcon, LockIcon, CheckIcon, InstagramIcon, LinkedInIcon, FacebookIcon, TikTokIcon } from './Icons.jsx';
 import ImageUploadField from './ImageUploadField.jsx';
+import ConfirmModal from './ConfirmModal.jsx';
 
 const SUB_TABS = [
   { id: 'home', label: '🏠 Home Page', desc: 'Hero carousel slides, middle promotional banner, and trust badges.' },
@@ -19,9 +27,52 @@ export default function CmsEditor({ notify }) {
   const [cms, setCms] = useState(() => getSiteContent());
   const [newNavLink, setNewNavLink] = useState({ label: '', to: '' });
   const [newFaqCat, setNewFaqCat] = useState('');
-  const [newBrandInputs, setNewBrandInputs] = useState({});
+  const [selectedNavIdx, setSelectedNavIdx] = useState(null);
+  const [newSubOptionInputs, setNewSubOptionInputs] = useState({});
+
+  // Custom luxury confirmation modal state (replaces native window.confirm)
+  const [confirmModal, setConfirmModal] = useState({
+    isOpen: false,
+    title: 'Confirm Deletion',
+    itemName: '',
+    message: 'Are you sure you want to delete',
+    subtext: 'This action will take effect immediately.',
+    confirmText: 'Delete',
+    cancelText: 'Cancel',
+    isDanger: true,
+    onConfirm: null
+  });
+
+  const requestConfirm = ({
+    title = 'Confirm Deletion',
+    itemName = '',
+    message = 'Are you sure you want to delete',
+    subtext = 'This action will take effect immediately.',
+    confirmText = 'Delete',
+    cancelText = 'Cancel',
+    isDanger = true,
+    onConfirm
+  }) => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      itemName,
+      message,
+      subtext,
+      confirmText,
+      cancelText,
+      isDanger,
+      onConfirm: () => {
+        onConfirm?.();
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      }
+    });
+  };
 
   useEffect(() => {
+    fetchSiteContentFromBackend().then((data) => {
+      if (data) setCms(data);
+    });
     const onContentChange = (e) => {
       setCms(e.detail || getSiteContent());
     };
@@ -35,11 +86,19 @@ export default function CmsEditor({ notify }) {
   };
 
   const handleResetSection = (sectionName, friendlyLabel) => {
-    if (window.confirm(`Reset ${friendlyLabel || sectionName} to default content? Any custom edits in this section will be overwritten.`)) {
-      const reset = resetSiteContent(sectionName);
-      setCms(reset);
-      notify?.(`Reset ${friendlyLabel || sectionName} to factory defaults.`);
-    }
+    requestConfirm({
+      title: `Reset ${friendlyLabel || sectionName}`,
+      itemName: friendlyLabel || sectionName,
+      message: `Are you sure you want to reset ${friendlyLabel || sectionName} to factory default content`,
+      subtext: 'Any custom edits in this section will be overwritten.',
+      confirmText: 'Reset to Defaults',
+      isDanger: true,
+      onConfirm: () => {
+        const reset = resetSiteContent(sectionName);
+        setCms(reset);
+        notify?.(`Reset ${friendlyLabel || sectionName} to factory defaults.`);
+      }
+    });
   };
 
   // ----------------------------------------------------
@@ -68,11 +127,23 @@ export default function CmsEditor({ notify }) {
 
   const deleteHeroSlide = (idx) => {
     if ((cms.home?.heroSlides || []).length <= 1) {
-      alert('You must have at least one hero slide on the Home Page.');
+      notify?.('You must have at least one hero slide on the Home Page.');
       return;
     }
-    const slides = (cms.home?.heroSlides || []).filter((_, i) => i !== idx);
-    setCms({ ...cms, home: { ...cms.home, heroSlides: slides } });
+    const slide = cms.home?.heroSlides?.[idx];
+    requestConfirm({
+      title: 'Delete Hero Slide',
+      itemName: slide?.title || `Slide #${idx + 1}`,
+      message: 'Are you sure you want to remove hero slide',
+      subtext: 'The slide will be removed from the homepage carousel.',
+      confirmText: 'Delete Slide',
+      isDanger: true,
+      onConfirm: () => {
+        const slides = (cms.home?.heroSlides || []).filter((_, i) => i !== idx);
+        setCms({ ...cms, home: { ...cms.home, heroSlides: slides } });
+        notify?.('Hero banner slide removed.');
+      }
+    });
   };
 
   const updateMiddleBanner = (field, val) => {
@@ -112,11 +183,23 @@ export default function CmsEditor({ notify }) {
 
   const deleteNavRow = (idx) => {
     if ((cms.headerNav || []).length <= 1) {
-      alert('You must have at least one link in the navbar.');
+      notify?.('You must have at least one link in the navbar.');
       return;
     }
-    const nav = (cms.headerNav || []).filter((_, i) => i !== idx);
-    setCms({ ...cms, headerNav: nav });
+    const item = cms.headerNav?.[idx];
+    requestConfirm({
+      title: 'Delete Navigation Link',
+      itemName: item?.label || `Link #${idx + 1}`,
+      message: 'Are you sure you want to remove navbar link',
+      subtext: 'This menu item will be removed from the storefront navigation bar.',
+      confirmText: 'Delete Link',
+      isDanger: true,
+      onConfirm: () => {
+        const nav = (cms.headerNav || []).filter((_, i) => i !== idx);
+        setCms({ ...cms, headerNav: nav });
+        notify?.(`Removed "${item?.label || 'Link'}" from navigation.`);
+      }
+    });
   };
 
   const handleAddNavLink = (e) => {
@@ -136,184 +219,248 @@ export default function CmsEditor({ notify }) {
   };
 
   // ----------------------------------------------------
-  // Brands Mega Dropdown (Columns & Brand Options) Helpers
+  // Universal Mega Dropdown & Sub-Categories Helpers
   // ----------------------------------------------------
-  const getBrandsNavIndex = () => {
-    return (cms.headerNav || []).findIndex(
+  const getActiveNavIdx = () => {
+    const navList = cms.headerNav || [];
+    if (selectedNavIdx !== null && navList[selectedNavIdx]) {
+      return selectedNavIdx;
+    }
+    // Default to BRANDS or first link with columns
+    const brandsIdx = navList.findIndex(
       (n) => n.label?.toUpperCase() === 'BRANDS' || (Array.isArray(n.columns) && n.columns.length > 0)
     );
+    return brandsIdx >= 0 ? brandsIdx : 0;
   };
 
-  const getBrandColumns = () => {
-    const idx = getBrandsNavIndex();
-    if (idx >= 0 && Array.isArray(cms.headerNav[idx]?.columns) && cms.headerNav[idx].columns.length > 0) {
-      return cms.headerNav[idx].columns;
-    }
-    return BRAND_COLUMNS;
-  };
-
-  const getBrandFeature = () => {
-    const idx = getBrandsNavIndex();
-    if (idx >= 0 && cms.headerNav[idx]?.feature) {
-      return cms.headerNav[idx].feature;
-    }
-    return BRAND_FEATURE;
-  };
-
-  const updateBrandColumnTitle = (colIdx, title) => {
+  const enableNavDropdown = (navIdx) => {
     const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    const columns = [...(currentItem.columns || BRAND_COLUMNS)].map((c) => ({
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const labelUpper = (item.label || '').toUpperCase();
+
+    let starterCols = [];
+    let starterFeat = { label: `Explore All ${item.label}`, to: item.to || '/collections/all' };
+
+    if (labelUpper.includes('BRAND')) {
+      starterCols = BRAND_COLUMNS;
+      starterFeat = BRAND_FEATURE;
+    } else if (labelUpper.includes('HIM') || labelUpper.includes('MEN')) {
+      starterCols = FOR_HIM_COLUMNS;
+      starterFeat = FOR_HIM_FEATURE;
+    } else if (labelUpper.includes('HER') || labelUpper.includes('WOMEN')) {
+      starterCols = FOR_HER_COLUMNS;
+      starterFeat = FOR_HER_FEATURE;
+    } else {
+      starterCols = [
+        {
+          title: `${item.label?.toUpperCase()} SELECTIONS`,
+          links: [
+            { label: 'TOP BEST SELLERS', to: item.to || '/collections/best-sellers' },
+            { label: 'NEW RELEASES', to: item.to || '/collections/new-releases' },
+            { label: `VIEW ALL ${item.label?.toUpperCase()} →`, to: item.to || '/collections/all' }
+          ]
+        },
+        {
+          title: 'CURATED SCENT PROFILES',
+          links: [
+            { label: 'ORIENTAL OUD & AMBER', to: item.to || '/collections/all' },
+            { label: 'WARM VANILLA & MUSK', to: item.to || '/collections/all' },
+            { label: 'FRESH FLORAL & AQUATIC', to: item.to || '/collections/all' }
+          ]
+        }
+      ];
+    }
+
+    item.columns = starterCols.map((c) => ({
+      title: c.title,
+      links: [...(c.links || [])]
+    }));
+    item.feature = starterFeat;
+    nav[navIdx] = item;
+    setCms({ ...cms, headerNav: nav });
+    setSelectedNavIdx(navIdx);
+    notify?.(`Enabled dropdown submenu for "${item.label}".`);
+  };
+
+  const disableNavDropdown = (navIdx) => {
+    const nav = [...(cms.headerNav || [])];
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    requestConfirm({
+      title: 'Remove Dropdown Menu',
+      itemName: item.label,
+      message: 'Are you sure you want to remove the dropdown submenu from',
+      subtext: 'This menu item will revert to a direct link on the storefront.',
+      confirmText: 'Remove Dropdown',
+      isDanger: true,
+      onConfirm: () => {
+        item.columns = null;
+        item.feature = null;
+        nav[navIdx] = item;
+        setCms({ ...cms, headerNav: nav });
+        notify?.(`Removed dropdown menu from "${item.label}".`);
+      }
+    });
+  };
+
+  const updateNavColumnTitle = (navIdx, colIdx, title) => {
+    const nav = [...(cms.headerNav || [])];
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const cols = [...(item.columns || [])].map((c) => ({
       ...c,
       links: [...(c.links || [])]
     }));
-    if (!columns[colIdx]) return;
-    columns[colIdx].title = title;
-    currentItem.columns = columns;
-    nav[idx] = currentItem;
+    if (!cols[colIdx]) return;
+    cols[colIdx].title = title;
+    item.columns = cols;
+    nav[navIdx] = item;
     setCms({ ...cms, headerNav: nav });
   };
 
-  const updateBrandLink = (colIdx, linkIdx, field, val) => {
+  const addNavColumn = (navIdx, title) => {
     const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    const columns = [...(currentItem.columns || BRAND_COLUMNS)].map((c) => ({
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const cols = [...(item.columns || [])].map((c) => ({
       ...c,
       links: [...(c.links || [])]
     }));
-    if (!columns[colIdx] || !columns[colIdx].links[linkIdx]) return;
-    columns[colIdx].links[linkIdx] = {
-      ...columns[colIdx].links[linkIdx],
+    const colTitle = (title || 'NEW SUB-CATEGORY').trim().toUpperCase();
+    cols.push({
+      title: colTitle,
+      links: []
+    });
+    item.columns = cols;
+    nav[navIdx] = item;
+    setCms({ ...cms, headerNav: nav });
+    notify?.(`Added new column "${colTitle}" to "${item.label}".`);
+  };
+
+  const deleteNavColumn = (navIdx, colIdx) => {
+    const nav = [...(cms.headerNav || [])];
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const cols = [...(item.columns || [])].map((c) => ({
+      ...c,
+      links: [...(c.links || [])]
+    }));
+    if (cols.length <= 1) {
+      notify?.('You must have at least one column in the dropdown. Use "Remove Dropdown" to make it a direct link.');
+      return;
+    }
+    const colTitle = cols[colIdx]?.title || 'Column';
+    requestConfirm({
+      title: 'Delete Dropdown Column',
+      itemName: `${item.label} → ${colTitle}`,
+      message: 'Are you sure you want to delete column and all its options from',
+      subtext: 'All navigation links inside this sub-category will be deleted.',
+      confirmText: 'Delete Column',
+      isDanger: true,
+      onConfirm: () => {
+        item.columns = cols.filter((_, i) => i !== colIdx);
+        nav[navIdx] = item;
+        setCms({ ...cms, headerNav: nav });
+        notify?.(`Deleted column "${colTitle}".`);
+      }
+    });
+  };
+
+  const updateNavOption = (navIdx, colIdx, linkIdx, field, val) => {
+    const nav = [...(cms.headerNav || [])];
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const cols = [...(item.columns || [])].map((c) => ({
+      ...c,
+      links: [...(c.links || [])]
+    }));
+    if (!cols[colIdx] || !cols[colIdx].links[linkIdx]) return;
+    cols[colIdx].links[linkIdx] = {
+      ...cols[colIdx].links[linkIdx],
       [field]: val
     };
-    currentItem.columns = columns;
-    nav[idx] = currentItem;
+    item.columns = cols;
+    nav[navIdx] = item;
     setCms({ ...cms, headerNav: nav });
   };
 
-  const deleteBrandLink = (colIdx, linkIdx) => {
+  const deleteNavOption = (navIdx, colIdx, linkIdx) => {
     const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    const columns = [...(currentItem.columns || BRAND_COLUMNS)].map((c) => ({
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const cols = [...(item.columns || [])].map((c) => ({
       ...c,
       links: [...(c.links || [])]
     }));
-    if (!columns[colIdx]) return;
-    const removedName = columns[colIdx].links[linkIdx]?.label || 'Brand';
-    columns[colIdx].links = columns[colIdx].links.filter((_, i) => i !== linkIdx);
-    currentItem.columns = columns;
-    nav[idx] = currentItem;
+    if (!cols[colIdx]) return;
+    const optName = cols[colIdx].links[linkIdx]?.label || 'Option';
+    cols[colIdx].links = cols[colIdx].links.filter((_, i) => i !== linkIdx);
+    item.columns = cols;
+    nav[navIdx] = item;
     setCms({ ...cms, headerNav: nav });
-    notify?.(`Deleted brand "${removedName}" from ${columns[colIdx].title}.`);
+    notify?.(`Deleted "${optName}".`);
   };
 
-  const addBrandLink = (colIdx, label, to) => {
+  const addNavOption = (navIdx, colIdx) => {
+    const inputKey = `${navIdx}-${colIdx}`;
+    const inputState = newSubOptionInputs[inputKey] || { label: '', to: '' };
+    const label = inputState.label || '';
+    const to = inputState.to || '';
     if (!label.trim()) return;
+
     const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    const columns = [...(currentItem.columns || BRAND_COLUMNS)].map((c) => ({
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    const cols = [...(item.columns || [])].map((c) => ({
       ...c,
       links: [...(c.links || [])]
     }));
-    if (!columns[colIdx]) return;
+    if (!cols[colIdx]) return;
+
     const slug = label
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '');
-    const finalTo = to.trim() || `/collections/${slug}`;
-    columns[colIdx].links.push({
+    const finalTo = to.trim() || (item.to ? `${item.to}` : `/collections/${slug}`);
+
+    cols[colIdx].links.push({
       label: label.trim().toUpperCase(),
       to: finalTo
     });
-    currentItem.columns = columns;
-    nav[idx] = currentItem;
+    item.columns = cols;
+    nav[navIdx] = item;
     setCms({ ...cms, headerNav: nav });
-    notify?.(`Added "${label.trim().toUpperCase()}" to ${columns[colIdx].title}.`);
-  };
 
-  const addBrandColumn = (title) => {
-    const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    const columns = [...(currentItem.columns || BRAND_COLUMNS)].map((c) => ({
-      ...c,
-      links: [...(c.links || [])]
-    }));
-    const colTitle = (title || 'NEW PERFUME HOUSES').trim().toUpperCase();
-    columns.push({
-      title: colTitle,
-      links: []
-    });
-    currentItem.columns = columns;
-    nav[idx] = currentItem;
-    setCms({ ...cms, headerNav: nav });
-    notify?.(`Added new brand column "${colTitle}".`);
-  };
-
-  const deleteBrandColumn = (colIdx) => {
-    const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    const columns = [...(currentItem.columns || BRAND_COLUMNS)].map((c) => ({
-      ...c,
-      links: [...(c.links || [])]
-    }));
-    if (columns.length <= 1) {
-      alert('You must have at least one brand column in the dropdown.');
-      return;
-    }
-    const colTitle = columns[colIdx]?.title || 'Column';
-    if (!window.confirm(`Are you sure you want to delete column "${colTitle}" and all its brand options?`)) {
-      return;
-    }
-    currentItem.columns = columns.filter((_, i) => i !== colIdx);
-    nav[idx] = currentItem;
-    setCms({ ...cms, headerNav: nav });
-    notify?.(`Deleted column "${colTitle}".`);
-  };
-
-  const updateBrandFeature = (field, val) => {
-    const nav = [...(cms.headerNav || [])];
-    const idx = getBrandsNavIndex();
-    if (idx === -1) return;
-    const currentItem = { ...nav[idx] };
-    currentItem.feature = {
-      ...(currentItem.feature || BRAND_FEATURE),
-      [field]: val
-    };
-    nav[idx] = currentItem;
-    setCms({ ...cms, headerNav: nav });
-  };
-
-  const handleNewBrandChange = (colIdx, field, val) => {
-    setNewBrandInputs((prev) => ({
+    setNewSubOptionInputs((prev) => ({
       ...prev,
-      [colIdx]: {
-        ...(prev[colIdx] || { label: '', to: '' }),
+      [inputKey]: { label: '', to: '' }
+    }));
+    notify?.(`Added "${label.trim().toUpperCase()}" to ${cols[colIdx].title}.`);
+  };
+
+  const handleSubOptionInputChange = (navIdx, colIdx, field, val) => {
+    const inputKey = `${navIdx}-${colIdx}`;
+    setNewSubOptionInputs((prev) => ({
+      ...prev,
+      [inputKey]: {
+        ...(prev[inputKey] || { label: '', to: '' }),
         [field]: val
       }
     }));
   };
 
-  const submitAddBrand = (colIdx) => {
-    const current = newBrandInputs[colIdx] || {};
-    if (!current.label || !current.label.trim()) return;
-    addBrandLink(colIdx, current.label, current.to || '');
-    setNewBrandInputs((prev) => ({
-      ...prev,
-      [colIdx]: { label: '', to: '' }
-    }));
+  const updateNavFeature = (navIdx, field, val) => {
+    const nav = [...(cms.headerNav || [])];
+    if (!nav[navIdx]) return;
+    const item = { ...nav[navIdx] };
+    item.feature = {
+      ...(item.feature || { label: `Explore All ${item.label}`, to: item.to || '/collections/all' }),
+      [field]: val
+    };
+    nav[navIdx] = item;
+    setCms({ ...cms, headerNav: nav });
   };
 
   // ----------------------------------------------------
@@ -349,11 +496,11 @@ export default function CmsEditor({ notify }) {
     const currentList = Array.isArray(cms.footer?.socialLinks) && cms.footer.socialLinks.length > 0
       ? cms.footer.socialLinks
       : [
-          { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21', handle: '@perfume_zone21' },
-          { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443', handle: 'perfume-zone' },
-          { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532', handle: '@user8350399294532' },
-          { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton', handle: 'perfumezonesouthampton' }
-        ];
+        { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21', handle: '@perfume_zone21' },
+        { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443', handle: 'perfume-zone' },
+        { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532', handle: '@user8350399294532' },
+        { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton', handle: 'perfumezonesouthampton' }
+      ];
     const list = [...currentList];
     list[idx] = { ...list[idx], [field]: val };
     setCms({ ...cms, footer: { ...cms.footer, socialLinks: list } });
@@ -424,9 +571,20 @@ export default function CmsEditor({ notify }) {
   };
 
   const deleteFaqCategory = (catIdx) => {
-    if (!window.confirm('Delete this entire FAQ category and all its questions?')) return;
-    const cats = (cms.faq?.categories || []).filter((_, i) => i !== catIdx);
-    setCms({ ...cms, faq: { ...cms.faq, categories: cats } });
+    const cat = cms.faq?.categories?.[catIdx];
+    requestConfirm({
+      title: 'Delete FAQ Category',
+      itemName: cat?.name || 'FAQ Category',
+      message: 'Are you sure you want to delete FAQ category',
+      subtext: 'This entire category and all questions inside it will be removed.',
+      confirmText: 'Delete Category',
+      isDanger: true,
+      onConfirm: () => {
+        const cats = (cms.faq?.categories || []).filter((_, i) => i !== catIdx);
+        setCms({ ...cms, faq: { ...cms.faq, categories: cats } });
+        notify?.(`Deleted FAQ category "${cat?.name || ''}".`);
+      }
+    });
   };
 
   const updateFaqQuestion = (catIdx, itemIdx, field, val) => {
@@ -832,62 +990,125 @@ export default function CmsEditor({ notify }) {
                     <th style={{ width: 80 }}>Order</th>
                     <th>Label</th>
                     <th>Route / URL</th>
+                    <th>Submenu / Dropdown</th>
                     <th className="th-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(cms.headerNav || []).map((navRow, idx) => (
-                    <tr key={navRow.id || idx}>
-                      <td data-label="Order">
-                        <div className="cms-order-actions">
+                  {(cms.headerNav || []).map((navRow, idx) => {
+                    const hasCols = Array.isArray(navRow.columns) && navRow.columns.length > 0;
+                    const totalOptions = hasCols
+                      ? navRow.columns.reduce((sum, c) => sum + (c.links?.length || 0), 0)
+                      : 0;
+                    const isSelected = getActiveNavIdx() === idx;
+
+                    return (
+                      <tr key={navRow.id || idx} style={isSelected ? { background: 'rgba(212, 175, 55, 0.06)' } : {}}>
+                        <td data-label="Order">
+                          <div className="cms-order-actions">
+                            <button
+                              type="button"
+                              className="cms-arrow-btn"
+                              disabled={idx === 0}
+                              onClick={() => moveNavRow(idx, -1)}
+                              title="Move Up"
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className="cms-arrow-btn"
+                              disabled={idx === (cms.headerNav || []).length - 1}
+                              onClick={() => moveNavRow(idx, 1)}
+                              title="Move Down"
+                            >
+                              ▼
+                            </button>
+                            <span className="muted small" style={{ marginLeft: 4 }}>#{idx + 1}</span>
+                          </div>
+                        </td>
+                        <td data-label="Label">
+                          <input
+                            type="text"
+                            className="cms-inline-input"
+                            value={navRow.label || ''}
+                            onChange={(e) => updateNavRow(idx, 'label', e.target.value)}
+                          />
+                        </td>
+                        <td data-label="Route / URL">
+                          <input
+                            type="text"
+                            className="cms-inline-input"
+                            value={navRow.to || ''}
+                            onChange={(e) => updateNavRow(idx, 'to', e.target.value)}
+                          />
+                        </td>
+                        <td data-label="Submenu / Dropdown">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            {hasCols ? (
+                              <>
+                                <span
+                                  className="cms-badge"
+                                  style={{
+                                    background: 'rgba(212, 175, 55, 0.15)',
+                                    color: 'var(--gold)',
+                                    border: '1px solid var(--gold)',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  ✦ Mega Dropdown ({navRow.columns.length} Cols, {totalOptions} Options)
+                                </span>
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm ${isSelected ? '' : 'ghost'}`}
+                                  onClick={() => {
+                                    setSelectedNavIdx(idx);
+                                    document.getElementById('cms-dropdown-editor-section')?.scrollIntoView({ behavior: 'smooth' });
+                                  }}
+                                  title={`Edit dropdown sub-categories and options for ${navRow.label}`}
+                                >
+                                  ⚙ Edit Dropdown
+                                </button>
+                                <button
+                                  type="button"
+                                  className="link-inline-btn danger"
+                                  style={{ fontSize: 11 }}
+                                  onClick={() => disableNavDropdown(idx)}
+                                  title="Remove dropdown and revert to direct link"
+                                >
+                                  Disable
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <span className="muted small">Direct Link</span>
+                                <button
+                                  type="button"
+                                  className="btn ghost btn-sm"
+                                  onClick={() => {
+                                    enableNavDropdown(idx);
+                                    document.getElementById('cms-dropdown-editor-section')?.scrollIntoView({ behavior: 'smooth' });
+                                  }}
+                                  title={`Add dropdown sub-categories and options under ${navRow.label}`}
+                                >
+                                  + Add Dropdown
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td className="td-right" data-label="Actions">
                           <button
                             type="button"
-                            className="cms-arrow-btn"
-                            disabled={idx === 0}
-                            onClick={() => moveNavRow(idx, -1)}
-                            title="Move Up"
+                            className="btn ghost danger-btn btn-sm"
+                            onClick={() => deleteNavRow(idx)}
                           >
-                            ▲
+                            Remove Link
                           </button>
-                          <button
-                            type="button"
-                            className="cms-arrow-btn"
-                            disabled={idx === (cms.headerNav || []).length - 1}
-                            onClick={() => moveNavRow(idx, 1)}
-                            title="Move Down"
-                          >
-                            ▼
-                          </button>
-                          <span className="muted small" style={{ marginLeft: 4 }}>#{idx + 1}</span>
-                        </div>
-                      </td>
-                      <td data-label="Label">
-                        <input
-                          type="text"
-                          className="cms-inline-input"
-                          value={navRow.label || ''}
-                          onChange={(e) => updateNavRow(idx, 'label', e.target.value)}
-                        />
-                      </td>
-                      <td data-label="Route / URL">
-                        <input
-                          type="text"
-                          className="cms-inline-input"
-                          value={navRow.to || ''}
-                          onChange={(e) => updateNavRow(idx, 'to', e.target.value)}
-                        />
-                      </td>
-                      <td className="td-right" data-label="Actions">
-                        <button
-                          type="button"
-                          className="btn ghost danger-btn btn-sm"
-                          onClick={() => deleteNavRow(idx)}
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -896,189 +1117,269 @@ export default function CmsEditor({ notify }) {
               <button
                 type="button"
                 className="btn"
-                onClick={() => saveSection('headerNav', 'Navigation Links')}
+                onClick={() => saveSection('headerNav', 'Navigation Links & Mega Dropdowns')}
               >
-                Save Navigation Links
+                Save All Navigation Links
               </button>
             </div>
           </div>
 
-          {/* BRANDS MEGA DROPDOWN OPTIONS MANAGER */}
-          <div className="dash-card cms-brands-editor-card" style={{ marginTop: 24 }}>
-            <div className="dash-card-head">
-              <div>
-                <span className="eyebrow">Mega Dropdown Navigation</span>
-                <h3>🏢 BRANDS Dropdown Sub-Categories &amp; Brand Options</h3>
-                <p className="muted small" style={{ margin: 0 }}>
-                  Manage the dropdown columns (houses) and individual brand links in the BRANDS navbar dropdown. Add new brands, edit brand names/URLs, or delete options anytime.
-                </p>
-              </div>
-              <div className="dash-card-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const title = prompt('Enter title for new brand column (e.g. NICHE ARTISANS):');
-                    if (title && title.trim()) addBrandColumn(title.trim());
-                  }}
-                >
-                  + Add New Brand Column
-                </button>
-              </div>
-            </div>
+          {/* UNIVERSAL MEGA DROPDOWN & SUB-CATEGORIES MANAGER */}
+          {(() => {
+            const activeNavIdx = getActiveNavIdx();
+            const activeItem = (cms.headerNav || [])[activeNavIdx] || {};
+            const hasCols = Array.isArray(activeItem.columns) && activeItem.columns.length > 0;
+            const columns = activeItem.columns || [];
+            const feature = activeItem.feature || { label: `Explore All ${activeItem.label || 'Collection'}`, to: activeItem.to || '/collections/all' };
 
-            {/* Columns Grid */}
-            <div className="cms-brands-columns-grid">
-              {getBrandColumns().map((col, colIdx) => {
-                const inputState = newBrandInputs[colIdx] || { label: '', to: '' };
-                return (
-                  <div key={colIdx} className="cms-brand-col-card">
-                    <div className="cms-brand-col-header">
-                      <div className="cms-brand-col-title-wrap">
-                        <span className="cms-badge">Col #{colIdx + 1}</span>
-                        <input
-                          type="text"
-                          className="cms-brand-col-title-input"
-                          value={col.title || ''}
-                          onChange={(e) => updateBrandColumnTitle(colIdx, e.target.value)}
-                          placeholder="Column Title (e.g. FEATURED HOUSES)"
-                        />
+            return (
+              <div id="cms-dropdown-editor-section" className="dash-card cms-brands-editor-card" style={{ marginTop: 24 }}>
+                <div className="dash-card-head">
+                  <div>
+                    <span className="eyebrow">Mega Dropdown &amp; Sub-Options Manager</span>
+                    <h3>🏢 Navbar Dropdown Sub-Categories &amp; Links</h3>
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Manage multi-column dropdowns, brand houses, and sub-category options under <strong>BRANDS</strong>, <strong>FOR HIM</strong>, <strong>FOR HER</strong>, or any navigation link.
+                    </p>
+                  </div>
+                  {hasCols && (
+                    <div className="dash-card-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          const title = prompt(`Enter title for new column under "${activeItem.label}" (e.g. POPULAR CHOICES, SCENT NOTES):`);
+                          if (title && title.trim()) addNavColumn(activeNavIdx, title.trim());
+                        }}
+                      >
+                        + Add Column to "{activeItem.label}"
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Navbar Item Selector Pills */}
+                <div className="cms-nav-item-selector-bar" style={{ marginTop: 14 }}>
+                  <span className="cms-selector-label">Select Menu Link to Edit Dropdown:</span>
+                  <div className="cms-selector-pills">
+                    {(cms.headerNav || []).map((item, idx) => {
+                      const itemHasCols = Array.isArray(item.columns) && item.columns.length > 0;
+                      const isSelected = activeNavIdx === idx;
+                      return (
+                        <button
+                          key={item.id || idx}
+                          type="button"
+                          className={`cms-selector-pill ${isSelected ? 'active' : ''} ${itemHasCols ? 'has-cols' : ''}`}
+                          onClick={() => setSelectedNavIdx(idx)}
+                        >
+                          {itemHasCols && <span className="pill-dot">✦</span>}
+                          <strong>{item.label}</strong>
+                          {itemHasCols ? (
+                            <span className="pill-count">({item.columns.length} cols)</span>
+                          ) : (
+                            <span className="pill-none">no dropdown</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* If selected item currently has NO dropdown columns */}
+                {!hasCols ? (
+                  <div className="cms-dropdown-empty-box" style={{ marginTop: 20 }}>
+                    <div className="empty-box-icon">🧭</div>
+                    <h4>"{activeItem.label}" currently has no dropdown submenu.</h4>
+                    <p className="muted small" style={{ maxWidth: 520, margin: '6px auto 16px' }}>
+                      Add a multi-column dropdown under <strong>{activeItem.label}</strong> so customers hovering or tapping on desktop &amp; mobile can explore subcategories, brands, and scent profiles.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => enableNavDropdown(activeNavIdx)}
+                    >
+                      + Enable Dropdown Menu for "{activeItem.label}"
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* Active Link Banner */}
+                    <div className="cms-active-nav-banner" style={{ marginTop: 18 }}>
+                      <div className="banner-left">
+                        <span className="cms-badge" style={{ background: 'var(--gold)', color: '#0e0e0e', fontWeight: 700 }}>
+                          ACTIVE MENU
+                        </span>
+                        <strong>Editing Dropdown for "{activeItem.label}"</strong>
+                        <span className="muted small">({columns.length} columns configured)</span>
                       </div>
                       <button
                         type="button"
                         className="link-inline-btn danger"
-                        onClick={() => deleteBrandColumn(colIdx)}
-                        title="Delete this entire column"
+                        onClick={() => disableNavDropdown(activeNavIdx)}
                       >
-                        Delete
+                        Remove Dropdown from "{activeItem.label}"
                       </button>
                     </div>
 
-                    {/* Brand Links in this Column */}
-                    <div className="cms-brand-items-list">
-                      {(col.links || []).length === 0 ? (
-                        <div className="cms-empty-brands-msg">
-                          No brand options in this column yet. Use the form below to add one.
-                        </div>
-                      ) : (
-                        (col.links || []).map((link, linkIdx) => (
-                          <div key={linkIdx} className="cms-brand-item-row">
-                            <div className="cms-brand-item-fields">
-                              <input
-                                type="text"
-                                className="cms-inline-input brand-name-input"
-                                value={link.label || ''}
-                                onChange={(e) => updateBrandLink(colIdx, linkIdx, 'label', e.target.value)}
-                                placeholder="Brand Name"
-                                title="Brand Name"
-                              />
-                              <input
-                                type="text"
-                                className="cms-inline-input brand-url-input"
-                                value={link.to || ''}
-                                onChange={(e) => updateBrandLink(colIdx, linkIdx, 'to', e.target.value)}
-                                placeholder="Target Route (e.g. /collections/afnan)"
-                                title="Target Route URL"
-                              />
+                    {/* Columns Grid */}
+                    <div className="cms-brands-columns-grid">
+                      {columns.map((col, colIdx) => {
+                        const inputKey = `${activeNavIdx}-${colIdx}`;
+                        const inputState = newSubOptionInputs[inputKey] || { label: '', to: '' };
+
+                        return (
+                          <div key={colIdx} className="cms-brand-col-card">
+                            <div className="cms-brand-col-header">
+                              <div className="cms-brand-col-title-wrap">
+                                <span className="cms-badge">Col #{colIdx + 1}</span>
+                                <input
+                                  type="text"
+                                  className="cms-brand-col-title-input"
+                                  value={col.title || ''}
+                                  onChange={(e) => updateNavColumnTitle(activeNavIdx, colIdx, e.target.value)}
+                                  placeholder="Column Title (e.g. POPULAR CHOICES)"
+                                  title="Edit Column Header"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                className="link-inline-btn danger"
+                                onClick={() => deleteNavColumn(activeNavIdx, colIdx)}
+                                title={`Delete column "${col.title}"`}
+                              >
+                                Delete
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              className="cms-item-delete-btn"
-                              onClick={() => deleteBrandLink(colIdx, linkIdx)}
-                              title={`Delete ${link.label || 'Brand'}`}
-                              aria-label={`Delete ${link.label || 'Brand'}`}
-                            >
-                              ×
-                            </button>
+
+                            {/* Links / Options in this Column */}
+                            <div className="cms-brand-items-list">
+                              {(col.links || []).length === 0 ? (
+                                <div className="cms-empty-brands-msg">
+                                  No options in this column yet. Use the form below to add one.
+                                </div>
+                              ) : (
+                                (col.links || []).map((link, linkIdx) => (
+                                  <div key={linkIdx} className="cms-brand-item-row">
+                                    <div className="cms-brand-item-fields">
+                                      <input
+                                        type="text"
+                                        className="cms-inline-input brand-name-input"
+                                        value={link.label || ''}
+                                        onChange={(e) => updateNavOption(activeNavIdx, colIdx, linkIdx, 'label', e.target.value)}
+                                        placeholder="Option / Brand Name"
+                                        title="Option Name (editable)"
+                                      />
+                                      <input
+                                        type="text"
+                                        className="cms-inline-input brand-url-input"
+                                        value={link.to || ''}
+                                        onChange={(e) => updateNavOption(activeNavIdx, colIdx, linkIdx, 'to', e.target.value)}
+                                        placeholder="Target URL / Route"
+                                        title="Target Route URL (editable)"
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="cms-item-delete-btn"
+                                      onClick={() => deleteNavOption(activeNavIdx, colIdx, linkIdx)}
+                                      title={`Delete option ${link.label || ''}`}
+                                      aria-label={`Delete option ${link.label || ''}`}
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+
+                            {/* Quick Add Option to this Column */}
+                            <div className="cms-brand-add-box">
+                              <span className="cms-brand-add-title">
+                                + Add Option to {col.title || `Col #${colIdx + 1}`}
+                              </span>
+                              <div className="cms-brand-add-inputs">
+                                <input
+                                  type="text"
+                                  placeholder="Option Name (e.g. LATTAFA YARA)"
+                                  value={inputState.label || ''}
+                                  onChange={(e) => handleSubOptionInputChange(activeNavIdx, colIdx, 'label', e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      addNavOption(activeNavIdx, colIdx);
+                                    }
+                                  }}
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Route (optional, auto-generated if blank)"
+                                  value={inputState.to || ''}
+                                  onChange={(e) => handleSubOptionInputChange(activeNavIdx, colIdx, 'to', e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      addNavOption(activeNavIdx, colIdx);
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => addNavOption(activeNavIdx, colIdx)}
+                                  disabled={!inputState.label?.trim()}
+                                >
+                                  Add Option
+                                </button>
+                              </div>
+                            </div>
                           </div>
-                        ))
-                      )}
+                        );
+                      })}
                     </div>
 
-                    {/* Quick Add Brand to this Column */}
-                    <div className="cms-brand-add-box">
-                      <span className="cms-brand-add-title">
-                        + Add Brand Option to {col.title || `Column #${colIdx + 1}`}
-                      </span>
-                      <div className="cms-brand-add-inputs">
-                        <input
-                          type="text"
-                          placeholder="Brand Name (e.g. AJMAL)"
-                          value={inputState.label || ''}
-                          onChange={(e) => handleNewBrandChange(colIdx, 'label', e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              submitAddBrand(colIdx);
-                            }
-                          }}
-                        />
-                        <input
-                          type="text"
-                          placeholder="Route (optional, auto-generated if blank)"
-                          value={inputState.to || ''}
-                          onChange={(e) => handleNewBrandChange(colIdx, 'to', e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              submitAddBrand(colIdx);
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => submitAddBrand(colIdx)}
-                          disabled={!inputState.label?.trim()}
-                        >
-                          Add Brand
-                        </button>
+                    {/* Promotional Feature Callout Box */}
+                    <div className="cms-brand-feature-card" style={{ marginTop: 20 }}>
+                      <h4>Promotional Feature Banner for "{activeItem.label}"</h4>
+                      <p className="muted small" style={{ margin: '0 0 12px 0' }}>
+                        Highlighted promotional banner link showcased inside the desktop dropdown menu for "{activeItem.label}".
+                      </p>
+                      <div className="form-row-2">
+                        <div className="form-group">
+                          <label>Feature Callout Label</label>
+                          <input
+                            type="text"
+                            value={feature.label || ''}
+                            onChange={(e) => updateNavFeature(activeNavIdx, 'label', e.target.value)}
+                            placeholder={`e.g. Explore Complete ${activeItem.label}`}
+                          />
+                        </div>
+                        <div className="form-group">
+                          <label>Feature Target Route</label>
+                          <input
+                            type="text"
+                            value={feature.to || ''}
+                            onChange={(e) => updateNavFeature(activeNavIdx, 'to', e.target.value)}
+                            placeholder={activeItem.to || '/collections/all'}
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
 
-            {/* Mega Menu Feature Box */}
-            <div className="cms-brand-feature-card" style={{ marginTop: 20 }}>
-              <h4>Dropdown Promotional Feature Link</h4>
-              <p className="muted small" style={{ margin: '0 0 12px 0' }}>
-                Featured banner link showcased inside the BRANDS mega dropdown on desktop.
-              </p>
-              <div className="form-row-2">
-                <div className="form-group">
-                  <label>Feature Callout Label</label>
-                  <input
-                    type="text"
-                    value={getBrandFeature().label || ''}
-                    onChange={(e) => updateBrandFeature('label', e.target.value)}
-                    placeholder="e.g. Explore Complete Arabian Collection"
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Feature Target Route</label>
-                  <input
-                    type="text"
-                    value={getBrandFeature().to || ''}
-                    onChange={(e) => updateBrandFeature('to', e.target.value)}
-                    placeholder="e.g. /collections/all"
-                  />
-                </div>
+                    {/* Save All Navigation & Dropdowns Button */}
+                    <div className="form-panel-footer" style={{ marginTop: 24 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => saveSection('headerNav', `Navigation & Dropdown for "${activeItem.label}"`)}
+                      >
+                        Save Dropdown Changes for "{activeItem.label}"
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-
-            {/* Save All Navigation & Brands Button */}
-            <div className="form-panel-footer" style={{ marginTop: 24 }}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => saveSection('headerNav', 'Navigation Links & BRANDS Dropdown')}
-              >
-                Save Navigation Links &amp; BRANDS Dropdown Changes
-              </button>
-            </div>
-          </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1175,11 +1476,11 @@ export default function CmsEditor({ notify }) {
               {(Array.isArray(cms.footer?.socialLinks) && cms.footer.socialLinks.length > 0
                 ? cms.footer.socialLinks
                 : [
-                    { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21', handle: '@perfume_zone21' },
-                    { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443', handle: 'perfume-zone' },
-                    { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532', handle: '@user8350399294532' },
-                    { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton', handle: 'perfumezonesouthampton' }
-                  ]
+                  { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21', handle: '@perfume_zone21' },
+                  { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443', handle: 'perfume-zone' },
+                  { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532', handle: '@user8350399294532' },
+                  { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton', handle: 'perfumezonesouthampton' }
+                ]
               ).map((soc, sIdx) => (
                 <div key={soc.platform || sIdx} className="cms-badge-edit-box">
                   <div className="cms-badge-top">
@@ -1821,6 +2122,20 @@ export default function CmsEditor({ notify }) {
           </div>
         </div>
       )}
+
+      {/* Luxury Confirmation Modal */}
+      <ConfirmModal
+        isOpen={confirmModal.isOpen}
+        title={confirmModal.title}
+        itemName={confirmModal.itemName}
+        message={confirmModal.message}
+        subtext={confirmModal.subtext}
+        confirmText={confirmModal.confirmText}
+        cancelText={confirmModal.cancelText}
+        isDanger={confirmModal.isDanger}
+        onConfirm={confirmModal.onConfirm}
+        onCancel={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 }

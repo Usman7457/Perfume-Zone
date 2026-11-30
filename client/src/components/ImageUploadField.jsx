@@ -12,17 +12,19 @@ export default function ImageUploadField({
 }) {
   const [loading, setLoading] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef(null);
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setErrorMsg('');
     try {
       setLoading(true);
       const dataUrl = await fileToOptimizedDataUrl(file);
       if (onChange) onChange(dataUrl);
     } catch (err) {
-      alert(err.message || 'Failed to process image file.');
+      setErrorMsg(err.message || 'Failed to process image file.');
     } finally {
       setLoading(false);
       // Reset input so same file can be re-selected if needed
@@ -97,6 +99,7 @@ export default function ImageUploadField({
           </button>
 
           {helpText && <span className="image-uploader-tip muted small">{helpText}</span>}
+          {errorMsg && <span className="image-uploader-tip" style={{ color: '#ef4444', fontWeight: 600 }}>⚠️ {errorMsg}</span>}
 
           {showUrlFallback && (
             <div className="image-url-toggle-wrap">

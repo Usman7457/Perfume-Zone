@@ -11,17 +11,20 @@ import { SearchIcon, UserIcon, BagIcon, MenuIcon, CloseIcon, PinIcon, HeartIcon 
 const ensureColumns = (list) => {
   if (!Array.isArray(list) || !list.length) return NAV;
   return list.map((item) => {
-    if (item.columns && Array.isArray(item.columns) && item.columns.length > 0) {
-      return {
-        ...item,
-        feature: item.feature || BRAND_FEATURE
-      };
+    // 1. If item has explicit columns defined from CMS / admin
+    if (Array.isArray(item.columns)) {
+      if (item.columns.length > 0) {
+        return {
+          ...item,
+          feature: item.feature || { label: `Explore All ${item.label}`, to: item.to || '/collections/all' }
+        };
+      }
+      return { ...item, columns: null, feature: null };
     }
-    if (item.label?.toUpperCase() === 'BRANDS' || item.to === '/collections/all') {
-      return { ...item, columns: BRAND_COLUMNS, feature: BRAND_FEATURE };
-    }
+
+    // 2. Fallback to default NAV columns if columns is undefined
     const match = NAV.find((orig) => orig.label?.toLowerCase() === item.label?.toLowerCase());
-    if (match?.columns) {
+    if (match?.columns && item.columns === undefined) {
       return { ...item, columns: match.columns, feature: match.feature };
     }
     return item;

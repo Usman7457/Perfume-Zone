@@ -415,21 +415,30 @@ export default function Checkout() {
                   <button
                     type="button"
                     className="express-btn shop-pay"
-                    onClick={() => alert('Express Checkout with Shop Pay is simulated. Please fill in the details below.')}
+                    onClick={() => {
+                      setPaymentMethod('card');
+                      document.getElementById('checkout-payment-section')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
                   >
                     Shop Pay
                   </button>
                   <button
                     type="button"
                     className="express-btn g-pay"
-                    onClick={() => alert('Express Checkout with GPay is simulated. Please fill in the details below.')}
+                    onClick={() => {
+                      setPaymentMethod('googlepay');
+                      document.getElementById('checkout-payment-section')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
                   >
                     Google Pay
                   </button>
                   <button
                     type="button"
                     className="express-btn apple-pay"
-                    onClick={() => alert('Express Checkout with Apple Pay is simulated. Please fill in the details below.')}
+                    onClick={() => {
+                      setPaymentMethod('card');
+                      document.getElementById('checkout-payment-section')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
                   >
                     Apple Pay
                   </button>

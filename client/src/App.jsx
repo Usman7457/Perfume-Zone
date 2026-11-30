@@ -57,7 +57,6 @@ export default function App() {
             <Route path="/order-confirmation" element={<OrderConfirmation key={pathname} />} />
             <Route path="/wishlist" element={<Wishlist />} />
             <Route path="/import" element={<ImportProducts />} />
-            <Route path="/admin/import" element={<ImportProducts />} />
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/admin/:tab" element={<AdminDashboard />} />
             <Route path="/search" element={<Search />} />

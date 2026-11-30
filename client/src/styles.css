@@ -2707,6 +2707,16 @@ ul {
   max-width: var(--max);
 }
 
+.import-page.embedded-dash {
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+}
+
+.import-page.embedded-dash .upload-dropzone {
+  margin-bottom: 20px;
+}
+
 .import-header {
   margin-bottom: 24px;
   text-align: center;
@@ -4542,10 +4552,7 @@ ul {
 }
 
 .trust {
-  display: inline-block;
-  font-weight: 600;
-  color: var(--gold) !important;
-  font-size: 13px;
+  display: none !important;
 }
 
 .secure-payment-icons {
@@ -8177,40 +8184,339 @@ ul {
   .admin-charts-grid {
     grid-template-columns: 1fr;
   }
+
   .chart-box-card.span-2 {
     grid-column: 1;
   }
 }
 
 /* ===================================================
-   PDF EXPORT BUTTON STYLES
+   PDF EXPORT BUTTON STYLES (GOLD BG & WHITE TEXT)
    =================================================== */
-.btn-pdf-export {
+.btn-pdf-export,
+.btn.btn-pdf-export {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  background: #1f1f1f;
-  color: var(--gold);
-  border: 1px solid #383838;
-  padding: 7px 14px;
-  border-radius: 5px;
-  font-size: 12.5px;
-  font-weight: 600;
+  justify-content: center;
+  gap: 8px;
+  background: var(--gold) !important;
+  color: #ffffff !important;
+  border: 1px solid var(--gold) !important;
+  padding: 13px 26px !important;
+  border-radius: var(--radius) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+  font-family: inherit !important;
+  line-height: 1.2 !important;
   cursor: pointer;
   transition: all 0.2s ease;
   white-space: nowrap;
+  box-shadow: 0 3px 12px rgba(212, 175, 55, 0.35);
 }
 
-.btn-pdf-export:hover {
-  background: var(--gold);
-  color: #0e0e0e;
-  border-color: var(--gold);
-  box-shadow: 0 4px 12px rgba(212, 175, 55, 0.25);
+.btn-pdf-export:hover,
+.btn.btn-pdf-export:hover {
+  background: #bf9b26 !important;
+  color: #ffffff !important;
+  border-color: #bf9b26 !important;
+  box-shadow: 0 5px 16px rgba(212, 175, 55, 0.45);
   transform: translateY(-1px);
 }
 
-.btn-pdf-export svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
+.btn-pdf-export svg,
+.btn.btn-pdf-export svg {
+  width: 15px;
+  height: 15px;
+  fill: #ffffff !important;
+  color: #ffffff !important;
+}
+
+/* ===================================================
+   UNIVERSAL MEGA DROPDOWN SELECTOR & CMS STYLES
+   =================================================== */
+.cms-nav-item-selector-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #fdfcf9;
+  border: 1px solid var(--line);
+  padding: 12px 14px;
+  border-radius: var(--radius);
+}
+
+.cms-selector-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.cms-selector-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cms-selector-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: inherit;
+}
+
+.cms-selector-pill:hover {
+  border-color: var(--gold);
+  background: #fdfbf7;
+}
+
+.cms-selector-pill.active {
+  background: #181818;
+  color: #fff;
+  border-color: #181818;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.cms-selector-pill.has-cols:not(.active) {
+  border-color: var(--gold);
+  background: rgba(212, 175, 55, 0.08);
+}
+
+.cms-selector-pill .pill-dot {
+  color: var(--gold);
+  font-size: 11px;
+}
+
+.cms-selector-pill.active .pill-dot {
+  color: var(--gold);
+}
+
+.cms-selector-pill .pill-count {
+  font-size: 10px;
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.cms-selector-pill.active .pill-count {
+  color: #e5c158;
+}
+
+.cms-selector-pill .pill-none {
+  font-size: 9.5px;
+  color: #999;
+}
+
+.cms-dropdown-empty-box {
+  background: #fdfcf9;
+  border: 2px dashed #ddd;
+  border-radius: var(--radius);
+  padding: 36px 20px;
+  text-align: center;
+}
+
+.cms-dropdown-empty-box .empty-box-icon {
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+
+.cms-dropdown-empty-box h4 {
+  margin: 0 0 6px 0;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.cms-active-nav-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fdfbf7;
+  border: 1px solid var(--gold);
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cms-active-nav-banner .banner-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Luxury Confirmation / Alert Modal (Replaces Browser Dialogs)
+   ========================================================================== */
+.pz-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 999999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: pzFadeIn 0.2s ease-out;
+}
+
+@keyframes pzFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pz-modal-card {
+  background: #141416;
+  border: 1px solid #27272a;
+  border-top: 3px solid #ef4444;
+  border-radius: 12px;
+  width: 100%;
+  max-width: 440px;
+  padding: 26px 24px 22px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  text-align: center;
+  animation: pzScaleUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  color: #fff;
+}
+
+@keyframes pzScaleUp {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.pz-modal-icon-wrap {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  margin: 0 auto 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pz-modal-icon-wrap.danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.15);
+}
+
+.pz-modal-icon-wrap.warning {
+  background: rgba(212, 175, 55, 0.12);
+  color: #d4af37;
+  border: 1px solid rgba(212, 175, 55, 0.3);
+  box-shadow: 0 0 20px rgba(212, 175, 55, 0.15);
+}
+
+.pz-modal-title {
+  margin: 0 0 10px 0;
+  font-size: 19px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.pz-modal-message {
+  margin: 0 0 8px 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+
+.pz-modal-highlight {
+  color: var(--gold, #d4af37);
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.pz-modal-subtext {
+  margin: 0 0 22px 0;
+  font-size: 12.5px;
+  color: #a1a1aa;
+  line-height: 1.45;
+}
+
+.pz-modal-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.pz-modal-btn {
+  flex: 1;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.pz-modal-btn.cancel {
+  background: #1e1e24;
+  border: 1px solid #3f3f46;
+  color: #e4e4e7;
+}
+
+.pz-modal-btn.cancel:hover {
+  background: #27272a;
+  color: #ffffff;
+}
+
+.pz-modal-btn.danger-btn {
+  background: #dc2626 !important;
+  border: 1px solid #ef4444 !important;
+  color: #ffffff !important;
+}
+
+.pz-modal-btn.danger-btn:hover {
+  background: #b91c1c !important;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.3);
+}
+
+.pz-modal-btn.primary-btn {
+  background: var(--gold, #d4af37) !important;
+  border: 1px solid var(--gold, #d4af37) !important;
+  color: #ffffff !important;
+}
+
+.pz-modal-btn.primary-btn:hover {
+  background: #b8860b !important;
+}
+
+@media (max-width: 480px) {
+  .pz-modal-card {
+    padding: 22px 18px 18px;
+    max-width: 95%;
+  }
+
+  .pz-modal-actions {
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+
+  .pz-modal-btn {
+    width: 100%;
+    min-height: 46px;
+  }
 }

@@ -30,7 +30,9 @@ import { ShieldIcon, TruckIcon, UserIcon, CheckIcon, BagIcon, HeartIcon, TagIcon
 import CmsEditor from '../components/CmsEditor.jsx';
 import ImageUploadField from '../components/ImageUploadField.jsx';
 import AdminCharts from '../components/AdminCharts.jsx';
-import { exportOrdersPdf, exportProductsPdf, exportSubscribersPdf } from '../utils/pdfReports.js';
+import ConfirmModal from '../components/ConfirmModal.jsx';
+import ImportProducts from './ImportProducts.jsx';
+import { exportOrdersExcel, exportProductsExcel, exportSubscribersExcel } from '../utils/excelReports.js';
 
 const EMPTY_PRODUCT_FORM = {
   handle: '',
@@ -94,6 +96,46 @@ const DISCOUNT_PRESETS = [
   { title: 'Brand Event: 25% Off Lattafa', categories: ['lattafa'], category: 'lattafa', type: 'percent', value: '25' }
 ];
 
+export const AVAILABLE_PRODUCT_CATEGORIES = [
+  // Audience
+  { value: 'for-him', label: "For Him (Men's Fragrances)", group: 'Audience' },
+  { value: 'for-her', label: "For Her (Women's Fragrances)", group: 'Audience' },
+  { value: 'unisex-perfume', label: "Unisex Fragrances", group: 'Audience' },
+  // Highlights & Curations
+  { value: 'all', label: "All Fragrances", group: 'Highlights' },
+  { value: 'new-releases', label: "New Releases / New In", group: 'Highlights' },
+  { value: 'best-sellers', label: "Best Sellers", group: 'Highlights' },
+  { value: 'sale', label: "Sale & Promotional Clearance", group: 'Highlights' },
+  // Formats
+  { value: 'perfume-oils', label: "Concentrated Perfume Oils (Attar)", group: 'Formats' },
+  { value: 'fragrance-sets', label: "Fragrance Gift & Discovery Sets", group: 'Formats' },
+  { value: 'deodorants', label: "Perfumed Deodorants & Body Sprays", group: 'Formats' },
+  { value: 'air-freshners', label: "Air & Room Fresheners", group: 'Formats' },
+  // Fragrance Families
+  { value: 'oud-1', label: "Oud & Agarwood", group: 'Fragrance Families' },
+  { value: 'amber', label: "Warm Amber & Resins", group: 'Fragrance Families' },
+  { value: 'gourmand', label: "Gourmand, Vanilla & Sweet", group: 'Fragrance Families' },
+  { value: 'woody', label: "Woody, Cedar & Sandalwood", group: 'Fragrance Families' },
+  { value: 'floral', label: "Floral, Jasmine & Turkish Rose", group: 'Fragrance Families' },
+  { value: 'fruity-1', label: "Fresh, Fruity & Citrus", group: 'Fragrance Families' },
+  { value: 'extrait-de-parfum', label: "Extrait de Parfum", group: 'Fragrance Families' },
+  // Arabian Brands
+  { value: 'lattafa', label: "Brand: Lattafa", group: 'Brands' },
+  { value: 'afnan', label: "Brand: Afnan", group: 'Brands' },
+  { value: 'rasasi', label: "Brand: Rasasi", group: 'Brands' },
+  { value: 'armaf', label: "Brand: Armaf", group: 'Brands' },
+  { value: 'swiss-arabian', label: "Brand: Swiss Arabian", group: 'Brands' },
+  { value: 'al-haramain', label: "Brand: Al Haramain", group: 'Brands' },
+  { value: 'paris-corner', label: "Brand: Paris Corner", group: 'Brands' },
+  { value: 'zimaya', label: "Brand: Zimaya", group: 'Brands' },
+  { value: 'french-avenue', label: "Brand: French Avenue", group: 'Brands' },
+  { value: 'fragrance-world', label: "Brand: Fragrance World", group: 'Brands' },
+  { value: 'khadlaj', label: "Brand: Khadlaj", group: 'Brands' },
+  { value: 'ard-al-zaafaran', label: "Brand: Ard Al Zaafaran", group: 'Brands' },
+  { value: 'al-wataniah', label: "Brand: Al Wataniah", group: 'Brands' },
+  { value: 'rayhaan', label: "Brand: Rayhaan", group: 'Brands' }
+];
+
 const ORDER_STATUSES = [
   'Confirmed',
   'Quality Check',
@@ -132,6 +174,8 @@ export default function AdminDashboard() {
   const [prodBrand, setProdBrand] = useState('all');
   const [editingProduct, setEditingProduct] = useState(null);
   const [prodForm, setProdForm] = useState(EMPTY_PRODUCT_FORM);
+  const [prodCatDropdownOpen, setProdCatDropdownOpen] = useState(false);
+  const [prodCatSearch, setProdCatSearch] = useState('');
 
   // Orders tab states
   const [orderQuery, setOrderQuery] = useState('');
@@ -180,6 +224,45 @@ export default function AdminDashboard() {
   const notify = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3500);
+  };
+
+  // Custom luxury confirmation modal state (replaces native window.confirm)
+  const [confirmModal, setConfirmModal] = useState({
+    isOpen: false,
+    title: 'Confirm Deletion',
+    itemName: '',
+    message: 'Are you sure you want to delete',
+    subtext: 'This action will take effect immediately.',
+    confirmText: 'Delete',
+    cancelText: 'Cancel',
+    isDanger: true,
+    onConfirm: null
+  });
+
+  const requestConfirm = ({
+    title = 'Confirm Deletion',
+    itemName = '',
+    message = 'Are you sure you want to delete',
+    subtext = 'This action will take effect immediately.',
+    confirmText = 'Delete',
+    cancelText = 'Cancel',
+    isDanger = true,
+    onConfirm
+  }) => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      itemName,
+      message,
+      subtext,
+      confirmText,
+      cancelText,
+      isDanger,
+      onConfirm: () => {
+        onConfirm?.();
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      }
+    });
   };
 
   const refreshAll = async () => {
@@ -281,13 +364,48 @@ export default function AdminDashboard() {
   }
 
   // --- Handlers: Products ---
+  const selectedProductCategories = useMemo(() => {
+    if (!prodForm.collectionsText) return ['all'];
+    return prodForm.collectionsText
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+  }, [prodForm.collectionsText]);
+
+  const handleToggleProductCategory = (catVal) => {
+    const current = selectedProductCategories.slice();
+    let updated;
+    if (current.includes(catVal)) {
+      updated = current.filter((s) => s !== catVal);
+    } else {
+      updated = [...current, catVal];
+    }
+    if (!updated.length) updated = ['all'];
+    setProdForm((prev) => ({
+      ...prev,
+      collectionsText: updated.join(', ')
+    }));
+  };
+
+  const filteredProductCategories = useMemo(() => {
+    if (!prodCatSearch.trim()) return AVAILABLE_PRODUCT_CATEGORIES;
+    const q = prodCatSearch.toLowerCase().trim();
+    return AVAILABLE_PRODUCT_CATEGORIES.filter(
+      (c) => c.label.toLowerCase().includes(q) || c.value.toLowerCase().includes(q) || c.group.toLowerCase().includes(q)
+    );
+  }, [prodCatSearch]);
+
   const openNewProduct = () => {
     setEditingProduct('new');
     setProdForm(EMPTY_PRODUCT_FORM);
+    setProdCatDropdownOpen(false);
+    setProdCatSearch('');
   };
 
   const openEditProduct = (p) => {
     setEditingProduct(p.handle);
+    setProdCatDropdownOpen(false);
+    setProdCatSearch('');
     setProdForm({
       handle: p.handle || '',
       title: p.title || '',
@@ -347,10 +465,19 @@ export default function AdminDashboard() {
   };
 
   const handleDeleteProduct = (handle, title) => {
-    if (!window.confirm(`Remove "${title}" from the storefront catalog?`)) return;
-    deleteProductAdmin(handle);
-    refreshAll();
-    notify(`Deleted "${title}".`);
+    requestConfirm({
+      title: 'Delete Fragrance Product',
+      itemName: title,
+      message: 'Are you sure you want to remove',
+      subtext: 'This product will be immediately removed from the storefront catalog.',
+      confirmText: 'Delete Product',
+      isDanger: true,
+      onConfirm: () => {
+        deleteProductAdmin(handle);
+        refreshAll();
+        notify(`Deleted "${title}".`);
+      }
+    });
   };
 
   // --- Handlers: Orders ---
@@ -374,11 +501,20 @@ export default function AdminDashboard() {
   };
 
   const handleDeleteOrder = (orderId) => {
-    if (!window.confirm(`Delete order ${orderId}?`)) return;
-    deleteOrderAdmin(orderId);
-    if (selectedOrder?.id === orderId) setSelectedOrder(null);
-    refreshAll();
-    notify(`Order ${orderId} deleted.`);
+    requestConfirm({
+      title: 'Delete Customer Order',
+      itemName: `Order #${orderId}`,
+      message: 'Are you sure you want to permanently delete',
+      subtext: 'This order record and all its customer details will be erased.',
+      confirmText: 'Delete Order',
+      isDanger: true,
+      onConfirm: () => {
+        deleteOrderAdmin(orderId);
+        if (selectedOrder?.id === orderId) setSelectedOrder(null);
+        refreshAll();
+        notify(`Order ${orderId} deleted.`);
+      }
+    });
   };
 
   // --- Handlers: Blogs ---
@@ -421,10 +557,19 @@ export default function AdminDashboard() {
   };
 
   const handleDeleteBlog = (id, title) => {
-    if (!window.confirm(`Delete blog post "${title}"?`)) return;
-    deleteBlogAdmin(id);
-    refreshAll();
-    notify(`Deleted blog "${title}".`);
+    requestConfirm({
+      title: 'Delete Blog Post',
+      itemName: title,
+      message: 'Are you sure you want to delete blog article',
+      subtext: 'This article will be unpublished and removed from Fragrance Insights.',
+      confirmText: 'Delete Post',
+      isDanger: true,
+      onConfirm: () => {
+        deleteBlogAdmin(id);
+        refreshAll();
+        notify(`Deleted blog "${title}".`);
+      }
+    });
   };
 
   // --- Handlers: Site Content ---
@@ -467,7 +612,7 @@ export default function AdminDashboard() {
     e.preventDefault();
     const res = saveUserAdmin(userForm);
     if (!res.ok) {
-      alert(res.error);
+      notify(res.error || 'Failed to save user account.');
       return;
     }
     setEditingUser(null);
@@ -574,11 +719,19 @@ export default function AdminDashboard() {
   };
 
   const handleDeleteDiscount = (d) => {
-    if (window.confirm(`Delete promotion "${d.title}"? This will restore original prices on the storefront.`)) {
-      deleteCategoryDiscount(d.id);
-      refreshAll();
-      notify(`Deleted promotion "${d.title}".`);
-    }
+    requestConfirm({
+      title: 'Delete Promotion Campaign',
+      itemName: d.title,
+      message: 'Are you sure you want to delete promotion',
+      subtext: 'This will restore standard original prices on all associated fragrances immediately.',
+      confirmText: 'Delete Promotion',
+      isDanger: true,
+      onConfirm: () => {
+        deleteCategoryDiscount(d.id);
+        refreshAll();
+        notify(`Deleted promotion "${d.title}".`);
+      }
+    });
   };
 
   const applyDiscountPreset = (preset) => {
@@ -684,9 +837,9 @@ export default function AdminDashboard() {
                     <span>Orders</span>
                     <span className="dash-count-pill">{orders.length}</span>
                   </NavLink>
-                  <Link to="/import" className="dash-nav-link">
-                    <CheckIcon /> <span>Excel / CSV Import ↗</span>
-                  </Link>
+                  <NavLink to="/admin/import" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
+                    <CheckIcon /> <span>Excel / CSV Import</span>
+                  </NavLink>
                 </nav>
               </div>
 
@@ -836,7 +989,7 @@ export default function AdminDashboard() {
                     >
                       + Add New Perfume
                     </button>
-                    <Link to="/import" className="btn ghost">Batch Import Excel / CSV</Link>
+                    <Link to="/admin/import" className="btn ghost">Batch Import Excel / CSV</Link>
                     <button
                       type="button"
                       className="btn ghost"
@@ -925,26 +1078,34 @@ export default function AdminDashboard() {
                   <div className="dash-card-actions">
                     <button
                       type="button"
-                      className="btn-pdf-export"
+                      className="btn btn-pdf-export"
                       onClick={() => {
-                        exportProductsPdf(filteredProducts.length ? filteredProducts : products);
-                        notify('Downloaded Products Catalog Report (PDF)');
+                        exportProductsExcel(filteredProducts.length ? filteredProducts : products);
+                        notify('Downloaded Products Catalog (Excel .xlsx)');
                       }}
-                      title="Download products catalog inventory as PDF"
+                      title="Download products catalog inventory as Excel (.xlsx)"
                     >
-                      ⬇ Download Report (PDF)
+                      ⬇ Download Report (Excel)
                     </button>
                     <button type="button" className="btn" onClick={openNewProduct}>+ Add Product</button>
-                    <Link to="/import" className="btn ghost">Import Excel</Link>
+                    <Link to="/admin/import" className="btn ghost">Import Excel</Link>
                     <button
                       type="button"
                       className="btn ghost"
                       onClick={() => {
-                        if (window.confirm('Restore default base catalog and clear local product overrides?')) {
-                          clearCustomProducts();
-                          refreshAll();
-                          notify('Product catalog restored to default seed.');
-                        }
+                        requestConfirm({
+                          title: 'Reset Product Catalog',
+                          itemName: 'All Custom Products',
+                          message: 'Are you sure you want to restore default base catalog and clear all local product overrides',
+                          subtext: 'Any manually created or imported products will be reset to factory defaults.',
+                          confirmText: 'Reset Catalog',
+                          isDanger: true,
+                          onConfirm: () => {
+                            clearCustomProducts();
+                            refreshAll();
+                            notify('Product catalog restored to default seed.');
+                          }
+                        });
                       }}
                     >
                       Reset Catalog
@@ -1046,14 +1207,142 @@ export default function AdminDashboard() {
                         helpText="Select hover image or packaging box file"
                       />
                     </div>
-                    <div className="form-group">
-                      <label>Collections (comma-separated)</label>
-                      <input
-                        type="text"
-                        placeholder="all, new-in, men, women, sale, gifts"
-                        value={prodForm.collectionsText}
-                        onChange={(e) => setProdForm({ ...prodForm, collectionsText: e.target.value })}
-                      />
+                    <div className="form-group multi-select-group">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <label style={{ margin: 0 }}>Product Categories &amp; Collections *</label>
+                        <span className="muted small" style={{ fontSize: '11px' }}>Select categories from dropdown</span>
+                      </div>
+
+                      <div className="multi-select-wrapper">
+                        <button
+                          type="button"
+                          className={`multi-select-btn ${prodCatDropdownOpen ? 'open' : ''}`}
+                          onClick={() => setProdCatDropdownOpen(!prodCatDropdownOpen)}
+                        >
+                          <span className="multi-select-summary">
+                            {selectedProductCategories.length === 0
+                              ? 'Select Categories...'
+                              : `${selectedProductCategories.length} Categories selected (${selectedProductCategories.slice(0, 3).map(slug => {
+                                  const f = AVAILABLE_PRODUCT_CATEGORIES.find(c => c.value === slug);
+                                  return f ? f.label.replace(/^Brand:\s*/, '') : slug;
+                                }).join(', ')}${selectedProductCategories.length > 3 ? '…' : ''})`}
+                          </span>
+                          <span className="multi-select-arrow">{prodCatDropdownOpen ? '▲' : '▼'}</span>
+                        </button>
+
+                        {prodCatDropdownOpen && (
+                          <div className="multi-select-popover">
+                            <div className="multi-select-search-wrap">
+                              <input
+                                type="text"
+                                placeholder="Search categories (e.g. For Him, Oud, Lattafa)..."
+                                value={prodCatSearch}
+                                onChange={(e) => setProdCatSearch(e.target.value)}
+                                autoFocus
+                                className="multi-select-search-input"
+                              />
+                              <div className="multi-select-quick-actions">
+                                <button
+                                  type="button"
+                                  className="mini-tag-btn"
+                                  onClick={() => handleToggleProductCategory('for-him')}
+                                >
+                                  + For Him
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mini-tag-btn"
+                                  onClick={() => handleToggleProductCategory('for-her')}
+                                >
+                                  + For Her
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mini-tag-btn"
+                                  onClick={() => handleToggleProductCategory('unisex-perfume')}
+                                >
+                                  + Unisex
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mini-tag-btn"
+                                  onClick={() => handleToggleProductCategory('best-sellers')}
+                                >
+                                  + Best Seller
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mini-tag-btn"
+                                  onClick={() => handleToggleProductCategory('new-releases')}
+                                >
+                                  + New Release
+                                </button>
+                                {prodCatSearch && (
+                                  <button
+                                    type="button"
+                                    className="mini-tag-btn"
+                                    onClick={() => setProdCatSearch('')}
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="multi-select-list">
+                              {filteredProductCategories.map((c) => {
+                                const checked = selectedProductCategories.includes(c.value);
+                                return (
+                                  <label key={c.value} className={`multi-select-row ${checked ? 'selected' : ''}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => handleToggleProductCategory(c.value)}
+                                    />
+                                    <span className="row-label">
+                                      <strong>{c.label}</strong>
+                                      <span className="muted small" style={{ marginLeft: 8, fontSize: '0.75rem' }}>({c.group})</span>
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+
+                            <div className="multi-select-footer-bar">
+                              <span className="muted small">
+                                {selectedProductCategories.length} selected
+                              </span>
+                              <button
+                                type="button"
+                                className="btn ghost btn-sm"
+                                onClick={() => setProdCatDropdownOpen(false)}
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Selected Category Chips */}
+                      <div className="selected-chips-row" style={{ marginTop: 8 }}>
+                        {selectedProductCategories.map((catVal) => {
+                          const found = AVAILABLE_PRODUCT_CATEGORIES.find((c) => c.value === catVal);
+                          const label = found ? found.label : catVal;
+                          return (
+                            <span key={catVal} className="category-chip">
+                              <span>{label}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleProductCategory(catVal)}
+                                title={`Remove ${label}`}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
                     </div>
                     <div className="form-row-3">
                       <div className="form-group">
@@ -1208,14 +1497,14 @@ export default function AdminDashboard() {
                   <div className="dash-card-actions">
                     <button
                       type="button"
-                      className="btn-pdf-export"
+                      className="btn btn-pdf-export"
                       onClick={() => {
-                        exportOrdersPdf(filteredOrders.length ? filteredOrders : orders);
-                        notify('Downloaded Orders & Fulfillment Report (PDF)');
+                        exportOrdersExcel(filteredOrders.length ? filteredOrders : orders);
+                        notify('Downloaded Orders Report (Excel .xlsx)');
                       }}
-                      title="Download orders report as PDF"
+                      title="Download orders report as Excel (.xlsx)"
                     >
-                      ⬇ Download Report (PDF)
+                      ⬇ Download Report (Excel)
                     </button>
                   </div>
                 </div>
@@ -1391,11 +1680,19 @@ export default function AdminDashboard() {
                       type="button"
                       className="btn ghost"
                       onClick={() => {
-                        if (window.confirm('Restore default blog posts?')) {
-                          resetBlogsAdmin();
-                          refreshAll();
-                          notify('Default Fragrance Insights articles restored.');
-                        }
+                        requestConfirm({
+                          title: 'Reset Editorial Articles',
+                          itemName: 'All Blog Posts',
+                          message: 'Are you sure you want to restore default blog articles',
+                          subtext: 'Custom articles will be reverted to initial factory posts.',
+                          confirmText: 'Reset Posts',
+                          isDanger: true,
+                          onConfirm: () => {
+                            resetBlogsAdmin();
+                            refreshAll();
+                            notify('Default Fragrance Insights articles restored.');
+                          }
+                        });
                       }}
                     >
                       Reset Posts
@@ -1428,7 +1725,7 @@ export default function AdminDashboard() {
                         />
                       </div>
                     </div>
-                    <div className="form-row-3">
+                    <div className="form-row-2">
                       <div className="form-group">
                         <label>Date Label</label>
                         <input
@@ -1445,14 +1742,15 @@ export default function AdminDashboard() {
                           onChange={(e) => setBlogForm({ ...blogForm, readTime: e.target.value })}
                         />
                       </div>
-                      <div className="form-group">
-                        <label>Cover Image URL</label>
-                        <input
-                          type="url"
-                          value={blogForm.img}
-                          onChange={(e) => setBlogForm({ ...blogForm, img: e.target.value })}
-                        />
-                      </div>
+                    </div>
+                    <div className="form-group" style={{ margin: '8px 0 16px' }}>
+                      <ImageUploadField
+                        label="Blog Cover Image (Choose File from Computer or Paste URL) *"
+                        value={blogForm.img}
+                        onChange={(img) => setBlogForm({ ...blogForm, img })}
+                        previewHeight={160}
+                        helpText="Select article cover image from your device (JPG, PNG, WebP) or enter image URL"
+                      />
                     </div>
                     <div className="form-group">
                       <label>Short Excerpt *</label>
@@ -1501,8 +1799,42 @@ export default function AdminDashboard() {
                       {blogs.map((post) => (
                         <tr key={post.id}>
                           <td data-label="Title">
-                            <div className="table-primary-text">{post.title}</div>
-                            <div className="muted small">{post.readTime}</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                              {post.img ? (
+                                <img
+                                  src={post.img}
+                                  alt={post.title}
+                                  style={{
+                                    width: 48,
+                                    height: 48,
+                                    borderRadius: 6,
+                                    objectFit: 'cover',
+                                    flexShrink: 0,
+                                    border: '1px solid var(--line)'
+                                  }}
+                                />
+                              ) : (
+                                <div
+                                  style={{
+                                    width: 48,
+                                    height: 48,
+                                    borderRadius: 6,
+                                    background: 'var(--tint)',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    flexShrink: 0,
+                                    color: 'var(--muted)',
+                                    fontSize: '0.7rem'
+                                  }}
+                                >
+                                  No Img
+                                </div>
+                              )}
+                              <div>
+                                <div className="table-primary-text">{post.title}</div>
+                                <div className="muted small">{post.readTime}</div>
+                              </div>
+                            </div>
                           </td>
                           <td data-label="Category">{post.category}</td>
                           <td data-label="Date">{post.date}</td>
@@ -1545,11 +1877,19 @@ export default function AdminDashboard() {
                       type="button"
                       className="btn ghost"
                       onClick={() => {
-                        if (window.confirm('Restore default storefront announcements and offers text?')) {
-                          resetSiteSettings();
-                          refreshAll();
-                          notify('Storefront settings restored.');
-                        }
+                        requestConfirm({
+                          title: 'Reset Storefront Announcements',
+                          itemName: 'Announcements & Offers',
+                          message: 'Are you sure you want to restore default storefront announcements and offers text',
+                          subtext: 'Header marquee and offers banners will be reverted to factory standard messaging.',
+                          confirmText: 'Reset Defaults',
+                          isDanger: true,
+                          onConfirm: () => {
+                            resetSiteSettings();
+                            refreshAll();
+                            notify('Storefront settings restored.');
+                          }
+                        });
                       }}
                     >
                       Reset Defaults
@@ -1821,10 +2161,18 @@ export default function AdminDashboard() {
                                     type="button"
                                     className="btn ghost danger-btn btn-sm"
                                     onClick={() => {
-                                      if (window.confirm(`Delete user ${u.email}?`)) {
-                                        deleteUserAdmin(u.email);
-                                        notify(`Deleted ${u.email}.`);
-                                      }
+                                      requestConfirm({
+                                        title: 'Delete Admin User',
+                                        itemName: u.email,
+                                        message: 'Are you sure you want to delete user account',
+                                        subtext: 'This user will no longer be able to log in to the admin panel.',
+                                        confirmText: 'Delete User',
+                                        isDanger: true,
+                                        onConfirm: () => {
+                                          deleteUserAdmin(u.email);
+                                          notify(`Deleted ${u.email}.`);
+                                        }
+                                      });
                                     }}
                                   >
                                     Delete
@@ -1852,14 +2200,14 @@ export default function AdminDashboard() {
                       <div className="dash-card-actions">
                         <button
                           type="button"
-                          className="btn-pdf-export"
+                          className="btn btn-pdf-export"
                           onClick={() => {
-                            exportSubscribersPdf(subscribers);
-                            notify('Downloaded Subscribers Audience Report (PDF)');
+                            exportSubscribersExcel(subscribers);
+                            notify('Downloaded Subscribers List (Excel .xlsx)');
                           }}
-                          title="Download marketing subscribers list as PDF"
+                          title="Download marketing subscribers list as Excel (.xlsx)"
                         >
-                          ⬇ Download Report (PDF)
+                          ⬇ Download Report (Excel)
                         </button>
                       </div>
                     )}
@@ -2290,9 +2638,30 @@ export default function AdminDashboard() {
                 </div>
               </div>
             )}
+
+            {/* EXCEL / CSV IMPORT TAB */}
+            {activeTab === 'import' && (
+              <div className="dash-card">
+                <ImportProducts embedded={true} />
+              </div>
+            )}
           </main>
         </div>
       </div>
+
+      {/* Luxury Confirmation Modal */}
+      <ConfirmModal
+        isOpen={confirmModal.isOpen}
+        title={confirmModal.title}
+        itemName={confirmModal.itemName}
+        message={confirmModal.message}
+        subtext={confirmModal.subtext}
+        confirmText={confirmModal.confirmText}
+        cancelText={confirmModal.cancelText}
+        isDanger={confirmModal.isDanger}
+        onConfirm={confirmModal.onConfirm}
+        onCancel={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 }

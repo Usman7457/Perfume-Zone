@@ -149,7 +149,7 @@ export function AuthProvider({ children }) {
     const next = [...latestUsers, newUser];
     setUsersStore(next);
     persistUsersStore(next);
-    syncUserToServer(newUser);
+    syncUserToServer({ ...newUser, isRegistration: true });
 
     const safe = sanitizeUser(newUser);
     persistSession(safe);

@@ -126,14 +126,15 @@ export default function Footer() {
               </li>
             ))}
           </ul>
-          <a
+          {/* Trustpilot review badge - hidden for now, to be enabled later */}
+          {/* <a
             href="https://uk.trustpilot.com/review/perfumezone.uk"
             target="_blank"
             rel="noopener noreferrer"
             className="trust"
           >
             ★ Rated Excellent on Trustpilot
-          </a>
+          </a> */}
         </div>
 
         <div>
