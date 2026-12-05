@@ -68,12 +68,12 @@ export default function ImportProducts({ embedded = false }) {
     'offers': 'sale',
 
     // Product Types & Formats
+    'oils': 'oils',
+    'oil': 'oils',
     'perfume-oils': 'perfume-oils',
     'perfume-oil': 'perfume-oils',
     'attar': 'perfume-oils',
     'attars': 'perfume-oils',
-    'oil': 'perfume-oils',
-    'oils': 'perfume-oils',
     'concentrated-oil': 'perfume-oils',
     'concentrated-oils': 'perfume-oils',
 
@@ -223,10 +223,19 @@ export default function ImportProducts({ embedded = false }) {
 
           const rawImage1 = findVal('image_url', 'imageurl', 'image_url_1', 'imageurl1', 'image1', 'image', 'photo', 'mainimage', 'primaryimage', 'pic', 'img');
           const rawImage2 = findVal('image_url_2', 'imageurl2', 'image2', 'secondaryimage', 'alternateimage', 'backimage', 'boximage', 'photo2');
-          const description = findVal('description', 'desc', 'details', 'notes', 'body') || 'Luxurious fragrance crafted for lasting elegance.';
+          const description = findVal('description', 'desc', 'details', 'body') || 'Luxurious fragrance crafted for lasting elegance.';
           const size = findVal('size', 'volume', 'bottle', 'variant') || '100ml Eau De Parfum';
           const rawCategory = findVal('category', 'categories', 'collection', 'collections', 'tags', 'department', 'type', 'productcategory');
           const collections = normalizeCategoryString(rawCategory, brand);
+
+          const parseNotesCell = (val) =>
+            String(val || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+          const rawTopNotes = findVal('topnotes', 'topnote', 'top');
+          const rawHeartNotes = findVal('heartnotes', 'heartnote', 'middlenotes', 'middlenote', 'heart', 'middle');
+          const rawBaseNotes = findVal('basenotes', 'basenote', 'base');
 
           return {
             id: Date.now() + idx,
@@ -240,6 +249,11 @@ export default function ImportProducts({ embedded = false }) {
             description,
             size,
             collections,
+            notes: {
+              top: parseNotesCell(rawTopNotes),
+              middle: parseNotesCell(rawHeartNotes),
+              base: parseNotesCell(rawBaseNotes)
+            },
             in_stock: 1
           };
         });
@@ -261,9 +275,11 @@ export default function ImportProducts({ embedded = false }) {
     reader.readAsBinaryString(f);
   };
 
-  const handleSaveToStore = () => {
+  const handleSaveToStore = async () => {
     if (!parsedRows.length) return;
-    const res = saveImportedProducts(parsedRows, replaceMode);
+    setLoading(true);
+    const res = await saveImportedProducts(parsedRows, replaceMode);
+    setLoading(false);
     setSuccess(`Successfully imported ${parsedRows.length} products to Perfume Zone!`);
     setExistingCount(res.length);
   };
@@ -291,6 +307,9 @@ export default function ImportProducts({ embedded = false }) {
         Image_URL: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
         Image_URL_2: 'https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80',
         Size: '100ml Eau De Parfum',
+        'Top Notes': 'Cinnamon, Cardamom, Ginger',
+        'Heart Notes': 'Praline, Candied Fruits, White Flowers',
+        'Base Notes': 'Roasted Coffee, Vanilla, Tonka Bean, Benzoin',
         Description: 'An intoxicating blend of cardamom, roasted Arabica coffee, ginger, sweet candied pralines, and benzoin.'
       },
       {
@@ -303,6 +322,9 @@ export default function ImportProducts({ embedded = false }) {
         Image_URL: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
         Image_URL_2: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
         Size: '100ml Extrait De Parfum',
+        'Top Notes': 'Blackcurrant, Bergamot, Apple',
+        'Heart Notes': 'Oakmoss, Patchouli, Lavender',
+        'Base Notes': 'Ambergris, Musk, Saffron',
         Description: 'Fresh bergamot, crisp apple and blackcurrant transitioning into rich oakmoss, musk and patchouli.'
       },
       {
@@ -315,6 +337,9 @@ export default function ImportProducts({ embedded = false }) {
         Image_URL: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
         Image_URL_2: 'https://images.unsplash.com/photo-1616949755610-8c9bbc08f138?auto=format&fit=crop&w=800&q=80',
         Size: '100ml Eau De Parfum',
+        'Top Notes': 'Apple, Grapefruit, Pomegranate',
+        'Heart Notes': 'Jasmine Sambac, Iris, Citrus Blossom',
+        'Base Notes': 'Patchouli, Vetiver, Praline',
         Description: 'Enchanting pomegranate, jasmine sambac, and iris with warm praline and patchouli base.'
       },
       {
@@ -327,6 +352,9 @@ export default function ImportProducts({ embedded = false }) {
         Image_URL: 'https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?auto=format&fit=crop&w=800&q=80',
         Image_URL_2: 'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=800&q=80',
         Size: '12ml Concentrated Oil (Attar)',
+        'Top Notes': 'Saffron',
+        'Heart Notes': 'Damask Rose, Agarwood (Oud)',
+        'Base Notes': 'Praline, Vanilla, Oud',
         Description: 'Pure agarwood oud and precious saffron enveloped in delicate rose and praline sweetness.'
       },
       {
@@ -339,6 +367,9 @@ export default function ImportProducts({ embedded = false }) {
         Image_URL: 'https://images.unsplash.com/photo-1563178406-4cdc2923acbc?auto=format&fit=crop&w=800&q=80',
         Image_URL_2: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
         Size: '3 x 30ml Luxury Set',
+        'Top Notes': 'Lemon, Pineapple, Bergamot, Blackcurrant',
+        'Heart Notes': 'Birch, Jasmine, Rose',
+        'Base Notes': 'Musk, Ambergris, Patchouli, Vanilla',
         Description: 'Iconic trio featuring Intense Man, Sillage, and Milestone in luxury travel presentation.'
       }
     ];
@@ -472,6 +503,9 @@ export default function ImportProducts({ embedded = false }) {
                   <th>Price</th>
                   <th>Compare At</th>
                   <th>Size</th>
+                  <th>Top Notes</th>
+                  <th>Heart Notes</th>
+                  <th>Base Notes</th>
                   <th>Category / Collections</th>
                   <th>Handle</th>
                 </tr>
@@ -502,6 +536,9 @@ export default function ImportProducts({ embedded = false }) {
                     <td><strong>{money(r.price)}</strong></td>
                     <td>{r.compare_at_price ? money(r.compare_at_price) : '—'}</td>
                     <td>{r.size}</td>
+                    <td className="small">{(r.notes?.top || []).join(', ') || '—'}</td>
+                    <td className="small">{(r.notes?.middle || []).join(', ') || '—'}</td>
+                    <td className="small">{(r.notes?.base || []).join(', ') || '—'}</td>
                     <td>
                       <span className="collection-tags">
                         {r.collections.split('|').filter(Boolean).map((c) => (
@@ -559,6 +596,18 @@ export default function ImportProducts({ embedded = false }) {
             <span>Bottle size / concentration (e.g., 100ml Eau De Parfum, 12ml Attar Oil)</span>
           </div>
           <div className="col-guide-card">
+            <strong>Top Notes</strong>
+            <span>Comma-separated opening notes (e.g., Bergamot, Saffron, Cardamom)</span>
+          </div>
+          <div className="col-guide-card">
+            <strong>Heart Notes</strong>
+            <span>Comma-separated middle/heart notes (e.g., Rose, Jasmine, Praline)</span>
+          </div>
+          <div className="col-guide-card">
+            <strong>Base Notes</strong>
+            <span>Comma-separated dry-down notes (e.g., Agarwood Oud, Amber, Musk)</span>
+          </div>
+          <div className="col-guide-card">
             <strong>Description</strong>
             <span>Fragrance story, notes, and sillage description</span>
           </div>
@@ -582,7 +631,7 @@ export default function ImportProducts({ embedded = false }) {
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 16 }}>
             {/* Target Genders */}
             <div style={{ background: '#1c1c20', padding: 14, borderRadius: 6, border: '1px solid #2e2e33' }}>
               <strong style={{ display: 'block', color: '#fff', fontSize: 13, marginBottom: 8 }}>🎯 Primary Audience / Genders</strong>
@@ -608,6 +657,7 @@ export default function ImportProducts({ embedded = false }) {
             <div style={{ background: '#1c1c20', padding: 14, borderRadius: 6, border: '1px solid #2e2e33' }}>
               <strong style={{ display: 'block', color: '#fff', fontSize: 13, marginBottom: 8 }}>🧴 Product Formats &amp; Types</strong>
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#a1a1aa', lineHeight: '1.8' }}>
+                <li><code>oils</code> — Oils</li>
                 <li><code>perfume-oils</code> — Concentrated Perfume Oils (Attar)</li>
                 <li><code>fragrance-sets</code> — Discovery &amp; Bespoke Gift Sets</li>
                 <li><code>deodorants</code> — Luxury Perfumed Body Deodorants</li>

@@ -1,7 +1,8 @@
 import { INITIAL_PRODUCTS } from './data/products.js';
 import { INITIAL_BLOGS } from './data/blogs.js';
-import { INITIAL_ORDERS } from './data/orders.js';
 import DEFAULT_SITE_CONTENT from './data/siteContent.json';
+
+const INITIAL_ORDERS = [];
 
 // Track backend API availability to avoid repeated slow hangs
 let apiOnline = null; // null = untried, true = online, false = offline
@@ -131,6 +132,10 @@ export const COLLECTION_META = {
   'extrait-de-parfum': {
     title: 'Extrait De Parfum (Pure Perfume)',
     description: 'The highest concentration in high perfumery (25%–40% oil) for unrivaled 16-hour sillage.'
+  },
+  'oils': {
+    title: 'Oils',
+    description: 'Rich, long-lasting perfume oils and pure fragrance blends crafted for deep skin projection.'
   },
   'perfume-oils': {
     title: 'Concentrated Perfume Oils (Attar)',
@@ -289,6 +294,7 @@ export const DISCOUNT_CATEGORIES = [
   { value: 'best-sellers', label: 'Best Sellers' },
   { value: 'sale', label: 'Clearance & Special Sale' },
   { value: 'fragrance-sets', label: 'Fragrance Discovery & Gift Sets' },
+  { value: 'oils', label: 'Oils' },
   { value: 'perfume-oils', label: 'Concentrated Perfume Oils (Attar)' },
   { value: 'deodorants', label: 'Luxury Perfumed Deodorants' },
   { value: 'air-freshners', label: 'Air & Room Fresheners' },
@@ -317,7 +323,32 @@ export const getCategoryDiscounts = () => {
   }
 };
 
-export const saveCategoryDiscount = (rule) => {
+export const fetchCategoryDiscountsFromApi = async (silent = false) => {
+  try {
+    const res = await get('/api/discounts', 3000);
+    if (res && Array.isArray(res.discounts)) {
+      const normalized = res.discounts.map((d) => {
+        const categories = Array.isArray(d.categories) && d.categories.length
+          ? d.categories
+          : (d.category ? String(d.category).split(',').map((s) => s.trim()).filter(Boolean) : ['all']);
+        return {
+          ...d,
+          categories,
+          category: categories.join(', '),
+          value: Number(d.value || 0),
+          active: d.active !== false,
+          createdAt: d.createdAt || d.created_at || new Date().toISOString()
+        };
+      });
+      localStorage.setItem(CATEGORY_DISCOUNTS_KEY, JSON.stringify(normalized));
+      if (!silent) window.dispatchEvent(new Event('pz:discounts-change'));
+      return normalized;
+    }
+  } catch {}
+  return getCategoryDiscounts();
+};
+
+export const saveCategoryDiscount = async (rule) => {
   try {
     const discounts = getCategoryDiscounts();
     const id = rule.id || ('disc_' + Date.now());
@@ -339,6 +370,15 @@ export const saveCategoryDiscount = (rule) => {
       active: rule.active !== false,
       createdAt: rule.createdAt || new Date().toISOString()
     };
+
+    try {
+      await fetch('/api/discounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanRule)
+      });
+    } catch {}
+
     const idx = discounts.findIndex((d) => d.id === id);
     if (idx >= 0) {
       discounts[idx] = cleanRule;
@@ -355,12 +395,19 @@ export const saveCategoryDiscount = (rule) => {
   }
 };
 
-export const toggleCategoryDiscount = (id) => {
+export const toggleCategoryDiscount = async (id) => {
   try {
     const discounts = getCategoryDiscounts();
     const item = discounts.find((d) => d.id === id);
     if (item) {
       item.active = !item.active;
+      try {
+        await fetch('/api/discounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item)
+        });
+      } catch {}
       localStorage.setItem(CATEGORY_DISCOUNTS_KEY, JSON.stringify(discounts));
       window.dispatchEvent(new Event('pz:discounts-change'));
       window.dispatchEvent(new Event('pz:products-change'));
@@ -372,8 +419,11 @@ export const toggleCategoryDiscount = (id) => {
   return null;
 };
 
-export const deleteCategoryDiscount = (id) => {
+export const deleteCategoryDiscount = async (id) => {
   try {
+    try {
+      await fetch('/api/discounts/' + encodeURIComponent(id), { method: 'DELETE' });
+    } catch {}
     const discounts = getCategoryDiscounts().filter((d) => d.id !== id);
     localStorage.setItem(CATEGORY_DISCOUNTS_KEY, JSON.stringify(discounts));
     window.dispatchEvent(new Event('pz:discounts-change'));
@@ -414,8 +464,9 @@ export const doesProductMatchCategory = (product, category) => {
   return catList.some((cat) => doesProductMatchSingleCategory(product, cat));
 };
 
-export const applyCategoryDiscountsToProducts = (products = []) => {
-  const activeDiscounts = getCategoryDiscounts().filter((d) => d.active);
+export const applyCategoryDiscountsToProducts = (products = [], overrideDiscounts = null) => {
+  const sourceDiscounts = Array.isArray(overrideDiscounts) ? overrideDiscounts : getCategoryDiscounts();
+  const activeDiscounts = sourceDiscounts.filter((d) => d.active);
   if (!activeDiscounts.length) {
     return products.map((p) => {
       const basePrice = p._base_price != null ? p._base_price : p.price;
@@ -449,11 +500,12 @@ export const applyCategoryDiscountsToProducts = (products = []) => {
     let maxSaving = -1;
 
     for (const rule of matchingRules) {
+      const ruleVal = Number(rule.value || 0);
       let saving = 0;
       if (rule.type === 'percent') {
-        saving = (basePrice * rule.value) / 100;
+        saving = (basePrice * ruleVal) / 100;
       } else {
-        saving = rule.value;
+        saving = ruleVal;
       }
       if (saving > maxSaving) {
         maxSaving = saving;
@@ -520,7 +572,7 @@ export const getDeletedProductHandles = () => {
   }
 };
 
-export const saveImportedProducts = (newProducts, replaceAll = false) => {
+export const saveImportedProducts = async (newProducts, replaceAll = false, syncApi = true) => {
   try {
     const existing = replaceAll ? [] : getCustomProducts();
     const existingHandles = new Set(existing.map((p) => p.handle));
@@ -540,16 +592,19 @@ export const saveImportedProducts = (newProducts, replaceAll = false) => {
     const nextDeleted = getDeletedProductHandles().filter((h) => !importedHandles.has(h));
     localStorage.setItem(DELETED_PRODUCTS_KEY, JSON.stringify(nextDeleted));
 
+    if (syncApi) {
+      try {
+        await fetch('/api/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ products: newProducts })
+        });
+      } catch (err) {
+        console.warn('API import notice:', err.message);
+      }
+    }
+
     window.dispatchEvent(new Event('pz:products-change'));
-
-    // Background sync to API if available
-    fetch('/api/import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ products: newProducts }),
-      signal: AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined
-    }).catch(() => { });
-
     return merged;
   } catch (err) {
     console.error('Failed to save imported products', err);
@@ -557,7 +612,7 @@ export const saveImportedProducts = (newProducts, replaceAll = false) => {
   }
 };
 
-export const saveProductAdmin = (product) => {
+export const saveProductAdmin = async (product) => {
   const cleanHandle =
     String(product.handle || '')
       .toLowerCase()
@@ -570,6 +625,14 @@ export const saveProductAdmin = (product) => {
       .replace(/[\s\W-]+/g, '-')
       .replace(/^-+|-+$/g, '') ||
     'product-' + Date.now();
+
+  const normalizedCollections = Array.isArray(product.collections)
+    ? product.collections.map((c) => String(c).trim()).filter(Boolean).join('|')
+    : String(product.collections || 'new-in|all')
+        .split(/[,|]/)
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .join('|');
 
   const normalized = {
     id: product.id || Date.now(),
@@ -587,7 +650,7 @@ export const saveProductAdmin = (product) => {
     image_url_2: String(product.image_url_2 || '').trim() || '',
     description: String(product.description || '').trim(),
     size: String(product.size || '100ml Eau De Parfum').trim(),
-    collections: String(product.collections || 'new-in|all').trim(),
+    collections: normalizedCollections || 'all',
     notes: product.notes || { top: '', middle: '', base: '' },
     in_stock: product.in_stock === 0 || product.in_stock === false ? 0 : 1,
     sku: String(product.sku || '').trim() || ('PZ-' + String(product.id || cleanHandle).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)),
@@ -597,11 +660,27 @@ export const saveProductAdmin = (product) => {
         : (product.in_stock === 0 || product.in_stock === false ? 0 : 15)
   };
 
-  saveImportedProducts([normalized], false);
+  try {
+    await fetch('/api/products', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(normalized)
+    });
+  } catch (err) {
+    console.warn('API save product notice:', err.message);
+  }
+
+  await saveImportedProducts([normalized], false, false);
   return normalized;
 };
 
-export const deleteProductAdmin = (handle) => {
+export const deleteProductAdmin = async (handle) => {
+  try {
+    await fetch('/api/products/' + encodeURIComponent(handle), { method: 'DELETE' });
+  } catch (err) {
+    console.warn('API delete product notice:', err.message);
+  }
+
   try {
     const custom = getCustomProducts().filter((p) => p.handle !== handle);
     localStorage.setItem(CUSTOM_PRODUCTS_KEY, JSON.stringify(custom));
@@ -634,22 +713,89 @@ export const getAllLocalProducts = (applyDiscounts = true) => {
   return applyDiscounts ? applyCategoryDiscountsToProducts(raw) : raw;
 };
 
-const hasLocalCatalogEdits = () =>
-  getCustomProducts().length > 0 || getDeletedProductHandles().length > 0;
+export const fetchAllProductsAdmin = async () => {
+  try {
+    const res = await get('/api/products?limit=500', 12000);
+    if (res && Array.isArray(res.products)) {
+      return applyCategoryDiscountsToProducts(res.products);
+    }
+  } catch {}
+  return getAllLocalProducts(true);
+};
+
+export const fetchAdminDashboardData = async () => {
+  try {
+    const res = await get('/api/admin/dashboard-data', 15000);
+    if (res && Array.isArray(res.products)) {
+      const normalizedDiscounts = Array.isArray(res.discounts) ? res.discounts : [];
+      localStorage.setItem(CATEGORY_DISCOUNTS_KEY, JSON.stringify(normalizedDiscounts));
+
+      const normalizedBlogs = Array.isArray(res.blogs)
+        ? res.blogs.map((b) => ({
+            id: b.id,
+            slug: b.slug,
+            title: b.title,
+            category: b.category,
+            date: b.date_label || b.date,
+            readTime: b.read_time || b.readTime,
+            img: b.img,
+            excerpt: b.excerpt,
+            content: b.content,
+            published: b.published !== false
+          }))
+        : [];
+      localStorage.setItem(BLOGS_KEY, JSON.stringify(normalizedBlogs));
+
+      const sortedOrders = Array.isArray(res.orders)
+        ? [...res.orders].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        : [];
+      localStorage.setItem(ORDERS_KEY, JSON.stringify(sortedOrders));
+      localStorage.setItem(ORDERS_INIT_KEY, '1');
+
+      const subscribersList = Array.isArray(res.subscribers) ? res.subscribers : [];
+      localStorage.setItem(SUBSCRIBERS_KEY, JSON.stringify(subscribersList));
+
+      const productsList = applyCategoryDiscountsToProducts(res.products, normalizedDiscounts);
+      return {
+        products: productsList,
+        orders: sortedOrders,
+        blogs: normalizedBlogs,
+        discounts: normalizedDiscounts,
+        subscribers: subscribersList
+      };
+    }
+  } catch {}
+
+  const [products, orders, blogs, discounts, subscribers] = await Promise.all([
+    fetchAllProductsAdmin(),
+    fetchAllOrdersAdmin(),
+    fetchBlogsFromApi(true),
+    fetchCategoryDiscountsFromApi(true),
+    getSubscribersAdmin()
+  ]);
+  return {
+    products: Array.isArray(products) ? products : [],
+    orders: Array.isArray(orders) ? orders : [],
+    blogs: Array.isArray(blogs) ? blogs : [],
+    discounts: Array.isArray(discounts) ? discounts : [],
+    subscribers: Array.isArray(subscribers) ? subscribers : []
+  };
+};
 
 export const getProducts = async (params = {}) => {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== ''));
 
-  // Attempt API query when no unsynced local CMS deletions/overrides take precedence
-  if (shouldTryApi() && !hasLocalCatalogEdits()) {
-    try {
-      const res = await get('/api/products?' + qs.toString(), 2000);
-      if (res && Array.isArray(res.products)) {
-        return res;
-      }
-    } catch {
-      // Switch to local catalog without delay
+  // Always query PostgreSQL database first
+  try {
+    const res = await get('/api/products?' + qs.toString(), 3000);
+    if (res && Array.isArray(res.products)) {
+      return {
+        ...res,
+        products: applyCategoryDiscountsToProducts(res.products)
+      };
     }
+  } catch {
+    // Switch to local catalog without delay if offline
   }
 
   // Instant local fallback with comprehensive filtering & sorting
@@ -670,6 +816,7 @@ export const getProducts = async (params = {}) => {
       if (target === 'fragrance-sets' && cols.includes('fragrance-sets')) return true;
       if (target === 'deodorants' && cols.includes('deodorants')) return true;
       if (target === 'air-freshners' && cols.includes('air-freshners')) return true;
+      if (target === 'oils' && cols.includes('oils')) return true;
       if (target === 'perfume-oils' && cols.includes('perfume-oils')) return true;
       if (p.brand && p.brand.toLowerCase().replace(/[\s\xa0-]+/g, '-') === target.replace(/[\s\xa0-]+/g, '-')) return true;
       return false;
@@ -712,6 +859,12 @@ export const getProducts = async (params = {}) => {
 };
 
 export const getProduct = async (handle) => {
+  // Query PostgreSQL first
+  try {
+    const res = await get('/api/products/' + encodeURIComponent(handle), 2500);
+    if (res && res.title) return applyCategoryDiscountsToProducts([res])[0];
+  } catch {}
+
   const deleted = new Set(getDeletedProductHandles());
   if (deleted.has(handle)) throw new Error('404');
 
@@ -722,12 +875,6 @@ export const getProduct = async (handle) => {
   const customMatch = getCustomProducts().find((p) => p.handle === handle);
   if (customMatch) return applyCategoryDiscountsToProducts([customMatch])[0];
 
-  if (shouldTryApi()) {
-    try {
-      const res = await get('/api/products/' + handle, 2000);
-      if (res && res.title) return applyCategoryDiscountsToProducts([res])[0];
-    } catch { }
-  }
   throw new Error('404');
 };
 
@@ -799,16 +946,8 @@ export const subscribe = async (email, source = 'footer') => {
   }
 
   try {
-    const subs = readSubscribersLocal();
-    if (!subs.some((s) => (s.email || '').toLowerCase() === clean)) {
-      subs.unshift({ email: clean, source, status: 'subscribed', subscribed_at: new Date().toISOString() });
-      localStorage.setItem(SUBSCRIBERS_KEY, JSON.stringify(subs));
-    }
-  } catch { }
-
-  try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 5000);
     const r = await fetch('/api/newsletter', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -816,12 +955,27 @@ export const subscribe = async (email, source = 'footer') => {
       signal: controller.signal
     });
     clearTimeout(timer);
-    const data = await r.json();
+    const data = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, error: data.error || 'Subscription failed' };
     apiOnline = true;
     lastHealthCheck = Date.now();
+    try {
+      const subs = readSubscribersLocal();
+      if (!subs.some((s) => (s.email || '').toLowerCase() === clean)) {
+        subs.unshift({ email: clean, source, status: 'subscribed', subscribed_at: new Date().toISOString() });
+        localStorage.setItem(SUBSCRIBERS_KEY, JSON.stringify(subs));
+      }
+    } catch { }
     return data;
   } catch {
+    try {
+      const subs = readSubscribersLocal();
+      if (subs.some((s) => (s.email || '').toLowerCase() === clean)) {
+        return { ok: false, error: 'This email is already subscribed to the Perfume Zone Circle.' };
+      }
+      subs.unshift({ email: clean, source, status: 'subscribed', subscribed_at: new Date().toISOString() });
+      localStorage.setItem(SUBSCRIBERS_KEY, JSON.stringify(subs));
+    } catch { }
     return { ok: true };
   }
 };
@@ -871,28 +1025,23 @@ export const submitWholesaleInquiry = async (formData) => {
 };
 
 export const getSubscribersAdmin = async () => {
-  const localSubs = readSubscribersLocal();
-  if (shouldTryApi()) {
-    try {
-      const data = await get('/api/subscribers', 1500);
-      if (data && Array.isArray(data.subscribers)) {
-        const seen = new Set(localSubs.map((s) => (s.email || '').toLowerCase()));
-        const combined = [...localSubs];
-        for (const s of data.subscribers) {
-          if (!seen.has((s.email || '').toLowerCase())) combined.push(s);
-        }
-        return combined;
-      }
-    } catch { }
-  }
-  return localSubs;
+  try {
+    const data = await get('/api/subscribers', 3000);
+    if (data && Array.isArray(data.subscribers)) {
+      localStorage.setItem(SUBSCRIBERS_KEY, JSON.stringify(data.subscribers));
+      return data.subscribers;
+    }
+  } catch {}
+  return readSubscribersLocal();
 };
 
-export const deleteSubscriberAdmin = (email) => {
+export const deleteSubscriberAdmin = async (email) => {
   const clean = String(email || '').trim().toLowerCase();
+  try {
+    await fetch('/api/newsletter/' + encodeURIComponent(clean), { method: 'DELETE' });
+  } catch {}
   const next = readSubscribersLocal().filter((s) => (s.email || '').toLowerCase() !== clean);
   localStorage.setItem(SUBSCRIBERS_KEY, JSON.stringify(next));
-  fetch('/api/newsletter/' + encodeURIComponent(clean), { method: 'DELETE' }).catch(() => { });
   return next;
 };
 
@@ -944,97 +1093,100 @@ export const createOrder = async (orderData) => {
 
 export const getOrderById = async (id) => {
   const cleanId = String(id || '').trim().toUpperCase();
+  if (!cleanId) return null;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch('/api/orders/' + encodeURIComponent(cleanId), { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      apiOnline = true;
+      lastHealthCheck = Date.now();
+      if (data && data.id) return data;
+    }
+  } catch { }
+
   const localOrders = ensureLocalOrdersInitialized();
   const localMatch = localOrders.find((o) => String(o.id || '').toUpperCase() === cleanId);
-  if (localMatch) return localMatch;
-
-  if (shouldTryApi()) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2000);
-      const res = await fetch('/api/orders/' + encodeURIComponent(id), { signal: controller.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const data = await res.json();
-        apiOnline = true;
-        lastHealthCheck = Date.now();
-        if (data && data.id) return data;
-      }
-    } catch { }
-  }
-
-  return null;
+  return localMatch || null;
 };
 
 export const getUserOrders = async (email) => {
-  const localOrders = ensureLocalOrdersInitialized().filter(
-    (o) => (o.email || '').toLowerCase() === (email || '').toLowerCase()
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return [];
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch('/api/users/orders?email=' + encodeURIComponent(cleanEmail), { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      apiOnline = true;
+      lastHealthCheck = Date.now();
+      if (data && Array.isArray(data.orders)) return data.orders;
+    }
+  } catch { }
+
+  return ensureLocalOrdersInitialized().filter(
+    (o) => (o.email || '').toLowerCase() === cleanEmail
   );
-
-  let apiOrders = [];
-  if (shouldTryApi()) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2000);
-      const res = await fetch('/api/users/orders?email=' + encodeURIComponent(email), { signal: controller.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const data = await res.json();
-        apiOnline = true;
-        lastHealthCheck = Date.now();
-        if (data && Array.isArray(data.orders)) apiOrders = data.orders;
-      }
-    } catch { }
-  }
-
-  const seenIds = new Set(localOrders.map((o) => o.id));
-  return [...localOrders, ...apiOrders.filter((o) => !seenIds.has(o.id))];
 };
 
 export const getAllOrdersAdmin = () => ensureLocalOrdersInitialized();
 
 export const fetchAllOrdersAdmin = async () => {
-  const localOrders = ensureLocalOrdersInitialized();
-  if (shouldTryApi()) {
-    try {
-      const data = await get('/api/orders', 1500);
-      if (data && Array.isArray(data.orders)) {
-        const map = new Map();
-        for (const o of localOrders) map.set(o.id, o);
-        for (const o of data.orders) {
-          if (!map.has(o.id)) map.set(o.id, o);
-        }
-        const merged = Array.from(map.values()).sort(
-          (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
-        );
-        localStorage.setItem(ORDERS_KEY, JSON.stringify(merged));
-        return merged;
-      }
-    } catch { }
-  }
-  return localOrders;
+  try {
+    const data = await get('/api/orders', 4000);
+    if (data && Array.isArray(data.orders)) {
+      const sorted = [...data.orders].sort(
+        (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+      );
+      localStorage.setItem(ORDERS_KEY, JSON.stringify(sorted));
+      localStorage.setItem(ORDERS_INIT_KEY, '1');
+      return sorted;
+    }
+  } catch { }
+  return ensureLocalOrdersInitialized();
 };
 
-export const updateOrderAdmin = (orderId, patch) => {
+export const updateOrderAdmin = async (orderId, patch) => {
+  let updatedOrder = null;
+  try {
+    const res = await fetch('/api/orders/' + encodeURIComponent(orderId), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.order) updatedOrder = data.order;
+    }
+  } catch { }
+
   const orders = ensureLocalOrdersInitialized();
   const idx = orders.findIndex((o) => o.id === orderId);
-  if (idx === -1) return null;
-  orders[idx] = { ...orders[idx], ...patch, updatedAt: new Date().toISOString() };
-  localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+  if (idx >= 0) {
+    orders[idx] = updatedOrder || { ...orders[idx], ...patch, updatedAt: new Date().toISOString() };
+    localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+    updatedOrder = orders[idx];
+  } else if (updatedOrder) {
+    orders.unshift(updatedOrder);
+    localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+  }
   window.dispatchEvent(new Event('pz:orders-change'));
-  fetch('/api/orders/' + encodeURIComponent(orderId), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch)
-  }).catch(() => { });
-  return orders[idx];
+  return updatedOrder;
 };
 
-export const deleteOrderAdmin = (orderId) => {
+export const deleteOrderAdmin = async (orderId) => {
+  try {
+    await fetch('/api/orders/' + encodeURIComponent(orderId), { method: 'DELETE' });
+  } catch { }
   const next = ensureLocalOrdersInitialized().filter((o) => o.id !== orderId);
   localStorage.setItem(ORDERS_KEY, JSON.stringify(next));
   window.dispatchEvent(new Event('pz:orders-change'));
-  fetch('/api/orders/' + encodeURIComponent(orderId), { method: 'DELETE' }).catch(() => { });
   return next;
 };
 
@@ -1050,7 +1202,31 @@ export const getBlogs = (includeDrafts = false) => {
   return includeDrafts ? list : list.filter((b) => b.published !== false);
 };
 
-export const saveBlogAdmin = (post) => {
+export const fetchBlogsFromApi = async (silent = false) => {
+  try {
+    const res = await get('/api/blogs', 2500);
+    if (res && Array.isArray(res.blogs)) {
+      const normalized = res.blogs.map((b) => ({
+        id: b.id,
+        slug: b.slug,
+        title: b.title,
+        category: b.category,
+        date: b.date_label || b.date,
+        readTime: b.read_time || b.readTime,
+        img: b.img,
+        excerpt: b.excerpt,
+        content: b.content,
+        published: b.published !== false
+      }));
+      localStorage.setItem(BLOGS_KEY, JSON.stringify(normalized));
+      if (!silent) window.dispatchEvent(new Event('pz:blogs-change'));
+      return normalized;
+    }
+  } catch {}
+  return getBlogs(true);
+};
+
+export const saveBlogAdmin = async (post) => {
   const list = getBlogs(true);
   const slug =
     post.slug ||
@@ -1062,7 +1238,7 @@ export const saveBlogAdmin = (post) => {
     'post-' + Date.now();
 
   const normalized = {
-    id: post.id || Date.now(),
+    id: post.id || ('blog_' + Date.now()),
     slug,
     title: String(post.title || 'Untitled Article').trim(),
     category: String(post.category || 'Fragrance Insights').trim(),
@@ -1079,15 +1255,30 @@ export const saveBlogAdmin = (post) => {
     published: post.published !== false
   };
 
-  const idx = list.findIndex((b) => b.id === normalized.id);
-  const next = idx >= 0 ? list.map((b) => (b.id === normalized.id ? normalized : b)) : [normalized, ...list];
+  try {
+    await fetch('/api/blogs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(normalized)
+    });
+  } catch (e) {
+    console.warn('API save blog notice:', e.message);
+  }
+
+  const idx = list.findIndex((b) => b.id === normalized.id || b.slug === normalized.slug);
+  const next = idx >= 0 ? list.map((b) => (b.id === normalized.id || b.slug === normalized.slug ? normalized : b)) : [normalized, ...list];
   localStorage.setItem(BLOGS_KEY, JSON.stringify(next));
   window.dispatchEvent(new Event('pz:blogs-change'));
   return normalized;
 };
 
-export const deleteBlogAdmin = (id) => {
-  const next = getBlogs(true).filter((b) => b.id !== id);
+export const deleteBlogAdmin = async (id) => {
+  try {
+    await fetch('/api/blogs/' + encodeURIComponent(id), { method: 'DELETE' });
+  } catch (e) {
+    console.warn('API delete blog notice:', e.message);
+  }
+  const next = getBlogs(true).filter((b) => b.id !== id && b.slug !== id);
   localStorage.setItem(BLOGS_KEY, JSON.stringify(next));
   window.dispatchEvent(new Event('pz:blogs-change'));
   return next;
@@ -1097,6 +1288,35 @@ export const resetBlogsAdmin = () => {
   localStorage.removeItem(BLOGS_KEY);
   window.dispatchEvent(new Event('pz:blogs-change'));
   return INITIAL_BLOGS;
+};
+
+// Customer Inquiries & Wholesale API Helpers
+export const fetchContactsAdmin = async () => {
+  try {
+    const res = await get('/api/contacts', 2500);
+    if (res && Array.isArray(res.contacts)) return res.contacts;
+  } catch {}
+  return [];
+};
+
+export const deleteContactAdmin = async (id) => {
+  try {
+    await fetch('/api/contacts/' + encodeURIComponent(id), { method: 'DELETE' });
+  } catch {}
+};
+
+export const fetchWholesaleAdmin = async () => {
+  try {
+    const res = await get('/api/wholesale', 2500);
+    if (res && Array.isArray(res.applications)) return res.applications;
+  } catch {}
+  return [];
+};
+
+export const deleteWholesaleAdmin = async (id) => {
+  try {
+    await fetch('/api/wholesale/' + encodeURIComponent(id), { method: 'DELETE' });
+  } catch {}
 };
 
 // Storefront Content / Site Settings CMS Helpers
@@ -1143,12 +1363,22 @@ export const saveSiteSettings = (patch) => {
   const next = { ...getSiteSettings(), ...patch };
   localStorage.setItem(SITE_SETTINGS_KEY, JSON.stringify(next));
   window.dispatchEvent(new Event('pz:settings-change'));
+  fetch('/api/cms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ siteSettings: next })
+  }).catch(() => {});
   return next;
 };
 
 export const resetSiteSettings = () => {
   localStorage.removeItem(SITE_SETTINGS_KEY);
   window.dispatchEvent(new Event('pz:settings-change'));
+  fetch('/api/cms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ siteSettings: DEFAULT_SITE_SETTINGS })
+  }).catch(() => {});
   return DEFAULT_SITE_SETTINGS;
 };
 
@@ -1276,6 +1506,10 @@ export const fetchSiteContentFromBackend = async () => {
     if (res.ok) {
       const data = await res.json();
       if (data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length > 0) {
+        if (data.siteSettings && typeof data.siteSettings === 'object') {
+          localStorage.setItem(SITE_SETTINGS_KEY, JSON.stringify(data.siteSettings));
+          window.dispatchEvent(new Event('pz:settings-change'));
+        }
         localStorage.setItem(SITE_CMS_KEY, JSON.stringify(data));
         window.dispatchEvent(new CustomEvent('pz:content-change', { detail: data }));
         return data;
@@ -1353,4 +1587,25 @@ export const fileToOptimizedDataUrl = (file, maxWidth = 1200, maxHeight = 1200, 
     };
     reader.readAsDataURL(file);
   });
+};
+
+/**
+ * Optimizes an image file and uploads it to the server's `images/` folder,
+ * returning a short persistent public URL (e.g., `/images/khamrah-1234.jpg`).
+ */
+export const uploadImageToServer = async (file) => {
+  const dataUrl = await fileToOptimizedDataUrl(file);
+  const res = await fetch('/api/upload-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      dataUrl,
+      fileName: file?.name || 'perfume-image.jpg'
+    })
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || !payload?.url) {
+    throw new Error(payload?.error || 'Failed to upload image to server.');
+  }
+  return payload.url;
 };

@@ -499,7 +499,7 @@ export default function CmsEditor({ notify }) {
         { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21', handle: '@perfume_zone21' },
         { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443', handle: 'perfume-zone' },
         { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532', handle: '@user8350399294532' },
-        { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton', handle: 'perfumezonesouthampton' }
+        { platform: 'Facebook', url: 'https://www.facebook.com/PerfumeZone21', handle: 'PerfumeZone21' }
       ];
     const list = [...currentList];
     list[idx] = { ...list[idx], [field]: val };
@@ -1444,7 +1444,7 @@ export default function CmsEditor({ notify }) {
                   type="text"
                   value={cms.footer?.contactPhone || ''}
                   onChange={(e) => updateFooterField('contactPhone', e.target.value)}
-                  placeholder="+44 (0) 20 7946 0991"
+                  placeholder="+44 7897 530518"
                 />
               </div>
             </div>
@@ -1479,7 +1479,7 @@ export default function CmsEditor({ notify }) {
                   { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21', handle: '@perfume_zone21' },
                   { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443', handle: 'perfume-zone' },
                   { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532', handle: '@user8350399294532' },
-                  { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton', handle: 'perfumezonesouthampton' }
+                  { platform: 'Facebook', url: 'https://www.facebook.com/PerfumeZone21', handle: 'PerfumeZone21' }
                 ]
               ).map((soc, sIdx) => (
                 <div key={soc.platform || sIdx} className="cms-badge-edit-box">
@@ -1700,7 +1700,7 @@ export default function CmsEditor({ notify }) {
                   type="text"
                   value={cms.contact?.phone || ''}
                   onChange={(e) => updateContactField('phone', e.target.value)}
-                  placeholder="+44 (0) 20 7946 0991"
+                  placeholder="+44 7897 530518"
                 />
               </div>
             </div>

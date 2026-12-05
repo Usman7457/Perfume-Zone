@@ -5,6 +5,7 @@ import { useCart } from '../components/CartContext.jsx';
 import { useWishlist } from '../components/WishlistContext.jsx';
 import { HeartIcon, BagIcon, ShieldIcon, TruckIcon, LockIcon } from '../components/Icons.jsx';
 import ProductCard from '../components/ProductCard.jsx';
+import { ProductDetailSkeleton } from '../components/Skeletons.jsx';
 
 export default function Product() {
   const { handle } = useParams();
@@ -59,11 +60,7 @@ export default function Product() {
   }
 
   if (!p) {
-    return (
-      <div className="container center loading-product-page">
-        <p className="empty">Loading fragrance details…</p>
-      </div>
-    );
+    return <ProductDetailSkeleton />;
   }
 
   const isWish = isInWishlist(p.id);
@@ -282,25 +279,38 @@ export default function Product() {
               </div>
             </details>
 
-            {p.notes && (
-              <details>
-                <summary>Olfactory Pyramid &amp; Notes</summary>
-                <div className="details-content olfactory-pyramid">
-                  <div className="note-tier">
-                    <strong>Top Notes:</strong>
-                    <span>{p.notes.top}</span>
+            {(() => {
+              const formatNote = (v) => (Array.isArray(v) ? v.filter(Boolean).join(', ') : String(v || '').trim());
+              const top = formatNote(p.notes?.top);
+              const middle = formatNote(p.notes?.middle);
+              const base = formatNote(p.notes?.base);
+              if (!top && !middle && !base) return null;
+              return (
+                <details>
+                  <summary>Olfactory Pyramid &amp; Notes</summary>
+                  <div className="details-content olfactory-pyramid">
+                    {top && (
+                      <div className="note-tier">
+                        <strong>Top Notes:</strong>
+                        <span>{top}</span>
+                      </div>
+                    )}
+                    {middle && (
+                      <div className="note-tier">
+                        <strong>Heart / Middle Notes:</strong>
+                        <span>{middle}</span>
+                      </div>
+                    )}
+                    {base && (
+                      <div className="note-tier">
+                        <strong>Base Notes:</strong>
+                        <span>{base}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="note-tier">
-                    <strong>Heart / Middle Notes:</strong>
-                    <span>{p.notes.middle}</span>
-                  </div>
-                  <div className="note-tier">
-                    <strong>Base Notes:</strong>
-                    <span>{p.notes.base}</span>
-                  </div>
-                </div>
-              </details>
-            )}
+                </details>
+              );
+            })()}
 
             <details>
               <summary>Shipping &amp; Free UK Returns</summary>

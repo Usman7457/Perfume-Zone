@@ -2,6 +2,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { getProducts } from '../api.js';
 import ProductCard from '../components/ProductCard.jsx';
+import { ProductGridSkeleton } from '../components/Skeletons.jsx';
 
 export default function Search() {
   const [sp] = useSearchParams();
@@ -51,9 +52,7 @@ export default function Search() {
       </header>
 
       {loading ? (
-        <div className="center loading-state">
-          <p className="empty">Gathering search results…</p>
-        </div>
+        <ProductGridSkeleton count={8} />
       ) : list.length > 0 ? (
         <div className="grid">
           {list.map((p) => (

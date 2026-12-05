@@ -145,8 +145,7 @@ export default function OrderConfirmation() {
               paymentMethod === 'googlepay' ? 'Google Pay (UK)' :
               paymentMethod === 'card' ? 'Credit / Debit Card (Stripe Gateway)' :
               paymentMethod === 'paypal' ? 'PayPal Express' :
-              paymentMethod === 'klarna' ? 'Klarna (Pay in 3)' :
-              paymentMethod === 'cod' ? 'Cash on Delivery' : 'Secure Online Payment'
+              paymentMethod === 'klarna' ? 'Klarna (Pay in 3)' : 'Secure Online Payment'
             )}
           </p>
         </div>

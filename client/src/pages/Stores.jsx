@@ -9,7 +9,7 @@ export default function Stores() {
     city: 'Southampton',
     postcode: 'SO14 7SJ',
     country: 'United Kingdom',
-    phone: '+44 (0) 20 7946 0991',
+    phone: '+44 7897 530518',
     email: 'support@perfumezone.uk',
     hours: 'Monday – Saturday: 09:30 AM – 5:30 PM | Sunday: 11:00 AM – 5:00 PM',
     highlights: 'Official authorized boutique for authentic Dubai and European perfume houses. Complimentary 1-on-1 private scent layering consultations, pure agarwood (oud) bar, and same-day in-store collection.',

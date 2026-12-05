@@ -58,32 +58,32 @@ export default function Checkout() {
     setPhone((prev) => prev || user.phone || '');
   }, [user]);
 
-  const handleGateLogin = (e) => {
+  const handleGateLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
-    const res = login(authEmail, authPassword);
-    if (!res.ok) {
-      setAuthError(res.error);
+    const res = await login(authEmail, authPassword);
+    if (!res?.ok) {
+      setAuthError(res?.error || 'Invalid email address or password.');
       return;
     }
     setAuthPassword('');
   };
 
-  const handleGateRegister = (e) => {
+  const handleGateRegister = async (e) => {
     e.preventDefault();
     setAuthError('');
     if (!authName.trim() || !authEmail.trim() || authPassword.length < 6) {
       setAuthError('Please enter your full name, email address, and a password of at least 6 characters.');
       return;
     }
-    const res = register({
+    const res = await register({
       name: authName,
       email: authEmail,
       password: authPassword,
       phone: authPhone
     });
-    if (!res.ok) {
-      setAuthError(res.error);
+    if (!res?.ok) {
+      setAuthError(res?.error || 'Could not create account.');
       return;
     }
     setAuthPassword('');
@@ -173,8 +173,7 @@ export default function Checkout() {
         card: 'Stripe (Credit / Debit Card)',
         googlepay: 'Google Pay (UK)',
         paypal: 'PayPal Express',
-        klarna: 'Klarna (Pay in 3)',
-        cod: 'Cash on Delivery (UK Mainland)'
+        klarna: 'Klarna (Pay in 3)'
       };
 
       const orderPayload = {
@@ -214,7 +213,7 @@ export default function Checkout() {
       };
 
       const newOrder = await createOrder(orderPayload);
-      updateProfile({
+      await updateProfile({
         phone,
         address,
         apartment,
@@ -916,7 +915,7 @@ export default function Checkout() {
                         <div style={{ fontSize: '13px', fontWeight: 700, color: '#831843', marginBottom: '8px' }}>
                           Klarna Pay in 3 Installment Plan:
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', textAlign: 'center' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(92px, 1fr))', gap: '8px', textAlign: 'center' }}>
                           <div style={{ background: '#ffffff', padding: '8px', borderRadius: '4px', border: '1px solid #fce7f3' }}>
                             <div style={{ fontSize: '11px', color: '#6b7280' }}>Today</div>
                             <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{money(finalTotal / 3)}</div>
@@ -933,26 +932,6 @@ export default function Checkout() {
                       </div>
                       <p className="muted" style={{ fontSize: '13px', margin: 0 }}>
                         Split your purchase into 3 interest-free monthly payments. No interest, no extra fees when paid on time.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Cash on Delivery */}
-                <div className={'payment-tab' + (paymentMethod === 'cod' ? ' active' : '')}>
-                  <label className="payment-tab-header">
-                    <input
-                      type="radio"
-                      name="payment"
-                      checked={paymentMethod === 'cod'}
-                      onChange={() => setPaymentMethod('cod')}
-                    />
-                    <strong>Cash on Delivery (UK Mainland)</strong>
-                  </label>
-                  {paymentMethod === 'cod' && (
-                    <div className="payment-tab-body">
-                      <p className="muted" style={{ margin: 0 }}>
-                        Pay upon delivery directly to the courier. Please prepare the exact cash amount ({money(finalTotal)}).
                       </p>
                     </div>
                   )}

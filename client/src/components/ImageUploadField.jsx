@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { fileToOptimizedDataUrl } from '../api.js';
+import { uploadImageToServer } from '../api.js';
 
 export default function ImageUploadField({
   label = 'Upload Image',
@@ -21,10 +21,10 @@ export default function ImageUploadField({
     setErrorMsg('');
     try {
       setLoading(true);
-      const dataUrl = await fileToOptimizedDataUrl(file);
-      if (onChange) onChange(dataUrl);
+      const uploadedUrl = await uploadImageToServer(file);
+      if (onChange) onChange(uploadedUrl);
     } catch (err) {
-      setErrorMsg(err.message || 'Failed to process image file.');
+      setErrorMsg(err.message || 'Failed to upload image file.');
     } finally {
       setLoading(false);
       // Reset input so same file can be re-selected if needed
@@ -75,7 +75,7 @@ export default function ImageUploadField({
 
           {loading && (
             <div className="image-uploader-spinner">
-              <span>Optimizing image...</span>
+              <span>Uploading image...</span>
             </div>
           )}
         </div>
@@ -93,6 +93,7 @@ export default function ImageUploadField({
           <button
             type="button"
             className="image-choose-file-btn"
+            disabled={loading}
             onClick={() => fileInputRef.current?.click()}
           >
             📁 {value ? 'Replace Image from Device' : 'Choose File from Device'}
@@ -108,14 +109,14 @@ export default function ImageUploadField({
                 className="link-inline-btn small"
                 onClick={() => setShowUrlInput(!showUrlInput)}
               >
-                {showUrlInput ? 'Hide Web Link (URL) field' : 'Or paste web image URL ▾'}
+                {showUrlInput ? 'Hide Image Path / URL field' : 'View / Edit Image URL ▾'}
               </button>
 
               {showUrlInput && (
                 <input
-                  type="url"
+                  type="text"
                   className="image-url-input"
-                  placeholder="https://images.unsplash.com/photo-..."
+                  placeholder="/images/perfume.jpg or https://..."
                   value={value && !value.startsWith('data:') ? value : ''}
                   onChange={(e) => onChange && onChange(e.target.value)}
                 />

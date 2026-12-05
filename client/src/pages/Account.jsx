@@ -144,48 +144,48 @@ export default function Account({ forcedTab }) {
     }
   };
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
-    const res = login(loginEmail, loginPassword);
-    if (!res.ok) {
-      setAuthError(res.error);
+    const res = await login(loginEmail, loginPassword);
+    if (!res?.ok) {
+      setAuthError(res?.error || 'Invalid email address or password.');
       return;
     }
     setLoginPassword('');
-    if (res.user.role === 'admin') {
+    if (res.user?.role === 'admin') {
       nav(redirectTarget || '/admin');
     } else {
       nav(redirectTarget || '/account');
     }
   };
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
     setAuthError('');
     if (!regName.trim() || !regEmail.trim() || regPassword.length < 6) {
       setAuthError('Please enter your name, a valid email, and a password of at least 6 characters.');
       return;
     }
-    const res = register({
+    const res = await register({
       name: regName,
       email: regEmail,
       phone: regPhone,
       password: regPassword
     });
-    if (!res.ok) {
-      setAuthError(res.error);
+    if (!res?.ok) {
+      setAuthError(res?.error || 'Could not create account.');
       return;
     }
     setRegPassword('');
     nav(redirectTarget || '/account');
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
     setProfileMsg('');
-    const res = updateProfile(profileForm);
-    if (res.ok) {
+    const res = await updateProfile(profileForm);
+    if (res?.ok) {
       setProfileMsg('Profile and delivery details updated successfully.');
       setTimeout(() => setProfileMsg(''), 3500);
     }

@@ -6,6 +6,7 @@ import Footer from './components/Footer.jsx';
 import CartDrawer from './components/CartDrawer.jsx';
 import CookieBanner from './components/CookieBanner.jsx';
 import OfferModal from './components/OfferModal.jsx';
+import WhatsAppButton from './components/WhatsAppButton.jsx';
 import { useCurrency } from './components/CurrencyContext.jsx';
 
 // Keep Home eager for fastest LCP/FCP; code-split secondary routes
@@ -87,6 +88,7 @@ export default function App() {
       </main>
       <Footer />
       <CartDrawer />
+      <WhatsAppButton />
       <CookieBanner />
     </>
   );

@@ -1,12 +1,30 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import { SEEDED_USERS } from '../data/users.js';
 
-function syncUserToServer(userObj) {
-  fetch('/api/users', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(userObj)
-  }).catch(() => {});
+const FALLBACK_USERS = [
+  {
+    id: 1,
+    name: 'Perfume Zone Admin',
+    email: 'admin@perfumezone.uk',
+    role: 'admin',
+    joinedDate: 'Jan 2026'
+  }
+];
+
+async function syncUserToServer(userObj) {
+  try {
+    const res = await fetch('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(userObj)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || 'User sync failed.' };
+    }
+    return { ok: true, user: data.user };
+  } catch {
+    return { ok: true, offline: true };
+  }
 }
 
 const AuthContext = createContext(null);
@@ -16,7 +34,7 @@ const USERS_KEY = 'perfumezone_users_store';
 
 const sanitizeUser = (u) => {
   if (!u) return null;
-  const { password, ...safe } = u;
+  const { password, password_hash, ...safe } = u;
   return safe;
 };
 
@@ -24,16 +42,10 @@ function loadUsersStore() {
   try {
     const raw = JSON.parse(localStorage.getItem(USERS_KEY));
     if (Array.isArray(raw) && raw.length > 0) {
-      // Ensure all seeded users remain available if missing by email
-      const seen = new Set(raw.map((u) => (u.email || '').toLowerCase()));
-      const merged = [...raw];
-      for (const s of SEEDED_USERS) {
-        if (!seen.has(s.email.toLowerCase())) merged.push(s);
-      }
-      return merged;
+      return raw;
     }
   } catch {}
-  return [...SEEDED_USERS];
+  return [...FALLBACK_USERS];
 }
 
 function persistUsersStore(list) {
@@ -50,17 +62,10 @@ export function AuthProvider({ children }) {
     fetch('/api/users')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (ignore || !data || !Array.isArray(data.users) || !data.users.length) return;
-        const current = loadUsersStore();
-        const seen = new Set(current.map((u) => (u.email || '').toLowerCase()));
-        const merged = [...current];
-        for (const u of data.users) {
-          if (u?.email && !seen.has(u.email.toLowerCase())) {
-            merged.push(u);
-          }
-        }
-        setUsersStore(merged);
-        persistUsersStore(merged);
+        if (ignore || !data || !Array.isArray(data.users)) return;
+        const sanitized = data.users.map(sanitizeUser).filter((u) => u?.email);
+        setUsersStore(sanitized);
+        persistUsersStore(sanitized);
       })
       .catch(() => {});
     return () => {
@@ -85,12 +90,31 @@ export function AuthProvider({ children }) {
     } catch {}
   };
 
-  const login = (emailInput, passwordInput) => {
+  const login = async (emailInput, passwordInput) => {
     const cleanEmail = String(emailInput || '').trim().toLowerCase();
     const pass = String(passwordInput || '');
 
     if (!cleanEmail || !pass) {
       return { ok: false, error: 'Please enter both your email address and password.' };
+    }
+
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password: pass })
+      });
+      const data = await res.json();
+      if (res.ok && data.user) {
+        const safe = sanitizeUser(data.user);
+        persistSession(safe);
+        return { ok: true, user: safe };
+      }
+      if (data && data.error && res.status !== 500) {
+        return { ok: false, error: data.error };
+      }
+    } catch {
+      // Fallback to local store if offline
     }
 
     const latestUsers = loadUsersStore();
@@ -107,7 +131,7 @@ export function AuthProvider({ children }) {
     return { ok: true, user: safe };
   };
 
-  const register = ({
+  const register = async ({
     name,
     email,
     password,
@@ -126,11 +150,6 @@ export function AuthProvider({ children }) {
     if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) return { ok: false, error: 'Please enter a valid email address.' };
     if (pass.length < 6) return { ok: false, error: 'Password must be at least 6 characters long.' };
 
-    const latestUsers = loadUsersStore();
-    if (latestUsers.some((u) => (u.email || '').trim().toLowerCase() === cleanEmail)) {
-      return { ok: false, error: 'An account with this email already exists. Please sign in instead.' };
-    }
-
     const newUser = {
       id: Date.now(),
       name: cleanName,
@@ -146,38 +165,43 @@ export function AuthProvider({ children }) {
       joinedDate: new Date().toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
     };
 
-    const next = [...latestUsers, newUser];
+    const serverRes = await syncUserToServer({ ...newUser, isRegistration: true });
+    if (!serverRes.ok) {
+      return { ok: false, error: serverRes.error || 'An account with this email already exists. Please sign in instead.' };
+    }
+
+    const saved = serverRes.user ? sanitizeUser(serverRes.user) : sanitizeUser(newUser);
+    const latestUsers = loadUsersStore().filter((u) => (u.email || '').toLowerCase() !== cleanEmail);
+    const next = [...latestUsers, saved];
     setUsersStore(next);
     persistUsersStore(next);
-    syncUserToServer({ ...newUser, isRegistration: true });
-
-    const safe = sanitizeUser(newUser);
-    persistSession(safe);
-    return { ok: true, user: safe };
+    persistSession(saved);
+    return { ok: true, user: saved };
   };
 
-  const updateProfile = (updates) => {
+  const updateProfile = async (updates) => {
     if (!user) return { ok: false, error: 'Not signed in' };
     const cleanEmail = user.email.toLowerCase();
 
+    const payload = {
+      ...user,
+      ...updates,
+      email: user.email,
+      role: user.role
+    };
+
+    const serverRes = await syncUserToServer(payload);
+    const updatedSafe = serverRes.user ? sanitizeUser(serverRes.user) : sanitizeUser(payload);
+
     const latestUsers = loadUsersStore();
     const idx = latestUsers.findIndex((u) => (u.email || '').toLowerCase() === cleanEmail);
-    let updatedSafe = { ...user, ...updates };
-
     if (idx >= 0) {
-      const merged = {
-        ...latestUsers[idx],
-        ...updates,
-        email: latestUsers[idx].email, // keep primary identifier stable
-        role: latestUsers[idx].role // prevent self role escalation
-      };
-      latestUsers[idx] = merged;
-      setUsersStore(latestUsers);
-      persistUsersStore(latestUsers);
-      syncUserToServer(merged);
-      updatedSafe = sanitizeUser(merged);
+      latestUsers[idx] = { ...latestUsers[idx], ...updatedSafe };
+    } else {
+      latestUsers.push(updatedSafe);
     }
-
+    setUsersStore([...latestUsers]);
+    persistUsersStore(latestUsers);
     persistSession(updatedSafe);
     return { ok: true, user: updatedSafe };
   };
@@ -187,58 +211,69 @@ export function AuthProvider({ children }) {
   };
 
   // Admin account CRUD helpers
-  const saveUserAdmin = (payload) => {
+  const saveUserAdmin = async (payload) => {
     const cleanEmail = String(payload.email || '').trim().toLowerCase();
     if (!cleanEmail) return { ok: false, error: 'Email is required.' };
 
     const latestUsers = loadUsersStore();
     const idx = latestUsers.findIndex((u) => (u.email || '').toLowerCase() === cleanEmail);
 
-    if (idx >= 0) {
-      latestUsers[idx] = {
-        ...latestUsers[idx],
-        ...payload,
-        email: cleanEmail,
-        password: payload.password ? payload.password : latestUsers[idx].password
-      };
-    } else {
-      latestUsers.push({
-        id: Date.now(),
-        name: payload.name || cleanEmail.split('@')[0],
-        email: cleanEmail,
-        password: payload.password || 'Customer@123',
-        role: payload.role === 'admin' ? 'admin' : 'customer',
-        phone: payload.phone || '',
-        address: payload.address || '',
-        apartment: payload.apartment || '',
-        city: payload.city || '',
-        postcode: payload.postcode || '',
-        country: payload.country || 'United Kingdom',
-        joinedDate: new Date().toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
-      });
+    const recordToSave =
+      idx >= 0
+        ? {
+          ...latestUsers[idx],
+          ...payload,
+          email: cleanEmail,
+          ...(payload.password ? { password: payload.password } : {})
+        }
+        : {
+          id: Date.now(),
+          name: payload.name || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          password: payload.password || 'Customer@123',
+          role: payload.role === 'admin' ? 'admin' : 'customer',
+          phone: payload.phone || '',
+          address: payload.address || '',
+          apartment: payload.apartment || '',
+          city: payload.city || '',
+          postcode: payload.postcode || '',
+          country: payload.country || 'United Kingdom',
+          joinedDate: new Date().toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
+        };
+
+    const serverRes = await syncUserToServer(recordToSave);
+    if (!serverRes.ok) {
+      return { ok: false, error: serverRes.error || 'Failed to save user account.' };
     }
 
-    setUsersStore(latestUsers);
+    const savedRecord = serverRes.user ? sanitizeUser(serverRes.user) : sanitizeUser(recordToSave);
+    if (idx >= 0) {
+      latestUsers[idx] = savedRecord;
+    } else {
+      latestUsers.push(savedRecord);
+    }
+
+    setUsersStore([...latestUsers]);
     persistUsersStore(latestUsers);
-    const savedRecord = latestUsers.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (savedRecord) syncUserToServer(savedRecord);
 
     // Sync active session if editing current signed-in user
     if (user && user.email.toLowerCase() === cleanEmail) {
-      persistSession(sanitizeUser(savedRecord));
+      persistSession(savedRecord);
     }
     return { ok: true };
   };
 
-  const deleteUserAdmin = (emailToDelete) => {
+  const deleteUserAdmin = async (emailToDelete) => {
     const cleanEmail = String(emailToDelete || '').trim().toLowerCase();
     if (user && user.email.toLowerCase() === cleanEmail) {
       return { ok: false, error: 'You cannot delete your own active admin account.' };
     }
+    try {
+      await fetch('/api/users/' + encodeURIComponent(cleanEmail), { method: 'DELETE' });
+    } catch {}
     const next = loadUsersStore().filter((u) => (u.email || '').toLowerCase() !== cleanEmail);
     setUsersStore(next);
     persistUsersStore(next);
-    fetch('/api/users/' + encodeURIComponent(cleanEmail), { method: 'DELETE' }).catch(() => {});
     return { ok: true };
   };
 

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import pg from 'pg';
+import bcrypt from 'bcryptjs';
 import {
   sendOrderConfirmationEmail,
   sendContactInquiryEmail,
@@ -779,6 +780,31 @@ async function initDatabaseTables() {
         subscribed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_subscribers_email ON subscribers(LOWER(email));
+
+      CREATE TABLE IF NOT EXISTS contacts (
+        id          VARCHAR(60) PRIMARY KEY,
+        name        VARCHAR(255) NOT NULL,
+        email       VARCHAR(255) NOT NULL,
+        phone       VARCHAR(50),
+        subject     VARCHAR(255),
+        message     TEXT NOT NULL,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(LOWER(email));
+
+      CREATE TABLE IF NOT EXISTS wholesale_applications (
+        id                    VARCHAR(60) PRIMARY KEY,
+        business_name         VARCHAR(255) NOT NULL,
+        contact_name          VARCHAR(255) NOT NULL,
+        email                 VARCHAR(255) NOT NULL,
+        phone                 VARCHAR(50) NOT NULL,
+        website               VARCHAR(255),
+        country               VARCHAR(100) DEFAULT 'United Kingdom',
+        estimated_order_value VARCHAR(100),
+        message               TEXT,
+        created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_wholesale_email ON wholesale_applications(LOWER(email));
     `);
 
     const countRes = await client.query('SELECT COUNT(*)::int AS product_count FROM products');
@@ -1353,7 +1379,7 @@ app.post(
         }
 
         await client.query('COMMIT');
-        // Dispatch order confirmation email notification to store owner (usman.nxg@gmail.com) and customer
+        // Dispatch order confirmation email notification to store owner (support@perfumezone.uk) and customer
         sendOrderConfirmationEmail(normalizedOrder).catch((err) => {
           console.warn('[Order Email Error]', err.message);
         });
@@ -1373,7 +1399,7 @@ app.post(
       }
     }
 
-    // Dispatch order confirmation email notification to store owner (usman.nxg@gmail.com) and customer
+    // Dispatch order confirmation email notification to store owner (support@perfumezone.uk) and customer
     sendOrderConfirmationEmail(normalizedOrder).catch((err) => {
       console.warn('[Order Email Error]', err.message);
     });
@@ -1498,10 +1524,22 @@ app.delete(
   })
 );
 
-// GET /api/users (Read registered & seeded users from server/data/users.json)
+// GET /api/users (Read registered & seeded users from PostgreSQL & fallback server/data/users.json)
 app.get(
   '/api/users',
   wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const usersRes = await pool.query(
+          'SELECT id, email, name, role, phone, address, apartment, city, postcode, country, created_at FROM users ORDER BY id ASC'
+        );
+        if (usersRes.rows && usersRes.rows.length) {
+          return res.json({ users: usersRes.rows, storage: 'postgresql' });
+        }
+      } catch (err) {
+        console.warn('PostgreSQL users query notice:', err.message);
+      }
+    }
     res.json({ users: inMemoryUsers, storage: 'file-json' });
   })
 );
@@ -1519,6 +1557,22 @@ app.post(
     const existingIdx = inMemoryUsers.findIndex(
       (u) => String(u.email || '').toLowerCase() === cleanEmail
     );
+
+    // Enforce 1 account per email for registrations
+    if (incoming.isRegistration && existingIdx >= 0) {
+      return res.status(400).json({ error: 'An account with this email address already exists. Please log in instead.' });
+    }
+
+    if (incoming.isRegistration && isDbConnected) {
+      try {
+        const dbUser = await pool.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
+        if (dbUser.rows && dbUser.rows.length > 0) {
+          return res.status(400).json({ error: 'An account with this email address already exists. Please log in instead.' });
+        }
+      } catch (err) {
+        console.warn('PostgreSQL user check notice:', err.message);
+      }
+    }
     const mergedUser =
       existingIdx >= 0
         ? {
@@ -1550,20 +1604,26 @@ app.post(
 
     if (isDbConnected) {
       try {
+        const passwordHash = mergedUser.password ? bcrypt.hashSync(mergedUser.password, 10) : null;
         await pool.query(
-          `INSERT INTO users (email, name, phone, address, apartment, city, postcode, country)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `INSERT INTO users (email, password_hash, name, role, phone, address, apartment, city, postcode, country)
+           VALUES ($1, COALESCE($2, (SELECT password_hash FROM users WHERE email = $1), 'temporary_hash'), $3, $4, $5, $6, $7, $8, $9, $10)
            ON CONFLICT (email) DO UPDATE SET
              name = COALESCE(NULLIF(EXCLUDED.name, ''), users.name),
+             role = COALESCE(NULLIF(EXCLUDED.role, ''), users.role),
              phone = COALESCE(NULLIF(EXCLUDED.phone, ''), users.phone),
              address = COALESCE(NULLIF(EXCLUDED.address, ''), users.address),
              apartment = COALESCE(NULLIF(EXCLUDED.apartment, ''), users.apartment),
              city = COALESCE(NULLIF(EXCLUDED.city, ''), users.city),
              postcode = COALESCE(NULLIF(EXCLUDED.postcode, ''), users.postcode),
-             country = COALESCE(NULLIF(EXCLUDED.country, ''), users.country)`,
+             country = COALESCE(NULLIF(EXCLUDED.country, ''), users.country),
+             password_hash = CASE WHEN $2 IS NOT NULL THEN $2 ELSE users.password_hash END,
+             updated_at = NOW()`,
           [
             mergedUser.email,
-            mergedUser.name,
+            passwordHash,
+            mergedUser.name || 'Customer',
+            mergedUser.role || 'customer',
             mergedUser.phone || null,
             mergedUser.address || null,
             mergedUser.apartment || null,
@@ -1632,17 +1692,32 @@ app.post(
       return res.status(400).json({ error: 'Please provide a valid email address' });
     }
 
-    if (!inMemorySubscribers.some((s) => s.email === email)) {
-      inMemorySubscribers.push({
-        email,
-        source,
-        status: 'subscribed',
-        subscribed_at: new Date().toISOString()
-      });
-      syncSubscribersFile();
+    // Check if user is already subscribed (enforce 1 subscription per email)
+    const alreadySubscribed = inMemorySubscribers.some((s) => (s.email || '').toLowerCase() === email);
+    if (alreadySubscribed) {
+      return res.status(400).json({ error: 'This email is already subscribed to the Perfume Zone Circle.' });
     }
 
-    // Dispatch newsletter subscription email notification to store owner (usman.nxg@gmail.com)
+    if (isDbConnected) {
+      try {
+        const checkRes = await pool.query('SELECT id FROM subscribers WHERE LOWER(email) = LOWER($1)', [email]);
+        if (checkRes.rows && checkRes.rows.length > 0) {
+          return res.status(400).json({ error: 'This email is already subscribed to the Perfume Zone Circle.' });
+        }
+      } catch (err) {
+        console.warn('PostgreSQL subscriber check notice:', err.message);
+      }
+    }
+
+    inMemorySubscribers.push({
+      email,
+      source,
+      status: 'subscribed',
+      subscribed_at: new Date().toISOString()
+    });
+    syncSubscribersFile();
+
+    // Dispatch newsletter subscription email notification to store owner (support@perfumezone.uk)
     // and welcome voucher copy to new subscriber
     sendNewsletterSubscriptionEmail({ email, source }).catch((err) => {
       console.warn('[Newsletter Email Error]', err.message);
@@ -1651,8 +1726,8 @@ app.post(
     if (isDbConnected) {
       try {
         const subRes = await pool.query(
-          `INSERT INTO subscribers (email, source, status)
-           VALUES ($1, $2, 'subscribed')
+          `INSERT INTO subscribers (email, source, status, subscribed_at)
+           VALUES ($1, $2, 'subscribed', NOW())
            ON CONFLICT (email) DO UPDATE SET
              status = 'subscribed',
              source = EXCLUDED.source
@@ -1662,7 +1737,6 @@ app.post(
         return res.json({ ok: true, subscriber: subRes.rows[0], storage: 'postgresql' });
       } catch (err) {
         console.warn('PostgreSQL newsletter insert failed:', err.message);
-        isDbConnected = false;
       }
     }
 
@@ -1705,7 +1779,20 @@ app.post(
     existingContacts.unshift(inquiry);
     writeJsonFile(CONTACTS_FILE, existingContacts);
 
-    // Dispatch email notification to store owner (usman.nxg@gmail.com)
+    if (isDbConnected) {
+      try {
+        await pool.query(
+          `INSERT INTO contacts (id, name, email, phone, subject, message, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NOW())
+           ON CONFLICT (id) DO NOTHING`,
+          [inquiry.id, name, email, phone || null, subject || null, message]
+        );
+      } catch (err) {
+        console.warn('PostgreSQL contact insert notice:', err.message);
+      }
+    }
+
+    // Dispatch email notification to store owner (support@perfumezone.uk)
     sendContactInquiryEmail(inquiry).catch((err) => {
       console.warn('[Contact Email Error]', err.message);
     });
@@ -1758,7 +1845,30 @@ app.post(
     existingWholesale.unshift(application);
     writeJsonFile(WHOLESALE_FILE, existingWholesale);
 
-    // Dispatch email notification to store owner (usman.nxg@gmail.com)
+    if (isDbConnected) {
+      try {
+        await pool.query(
+          `INSERT INTO wholesale_applications (id, business_name, contact_name, email, phone, website, country, estimated_order_value, message, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            application.id,
+            businessName,
+            contactName,
+            email,
+            phone,
+            website || null,
+            country || 'United Kingdom',
+            estimatedOrderValue || null,
+            message || null
+          ]
+        );
+      } catch (err) {
+        console.warn('PostgreSQL wholesale insert notice:', err.message);
+      }
+    }
+
+    // Dispatch email notification to store owner (support@perfumezone.uk)
     sendWholesaleInquiryEmail(application).catch((err) => {
       console.warn('[Wholesale Email Error]', err.message);
     });
@@ -1805,6 +1915,20 @@ app.get(
 app.get(
   '/api/cms',
   wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const rows = await pool.query('SELECT key, data FROM site_content');
+        if (rows.rows && rows.rows.length) {
+          const result = {};
+          rows.rows.forEach((r) => {
+            result[r.key] = r.data;
+          });
+          return res.json(result);
+        }
+      } catch (err) {
+        console.warn('PostgreSQL CMS query notice:', err.message);
+      }
+    }
     const cms = readJsonObjectFile(CMS_FILE, {});
     res.json(cms);
   })
@@ -1821,7 +1945,141 @@ app.post(
     const current = readJsonObjectFile(CMS_FILE, {});
     const merged = { ...current, ...incoming };
     writeJsonFile(CMS_FILE, merged);
+
+    if (isDbConnected) {
+      try {
+        for (const [key, data] of Object.entries(incoming)) {
+          await pool.query(
+            `INSERT INTO site_content (key, title, data, updated_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+            [key, key.toUpperCase() + ' Settings', JSON.stringify(data)]
+          );
+        }
+      } catch (err) {
+        console.warn('PostgreSQL CMS sync notice:', err.message);
+      }
+    }
+
     res.json({ ok: true, cms: merged });
+  })
+);
+
+// GET /api/blogs
+app.get(
+  '/api/blogs',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const rows = await pool.query('SELECT * FROM blogs ORDER BY created_at DESC');
+        return res.json({ blogs: rows.rows, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL blogs query notice:', err.message);
+      }
+    }
+    res.json({ blogs: [], storage: 'local' });
+  })
+);
+
+// POST /api/blogs
+app.post(
+  '/api/blogs',
+  wrap(async (req, res) => {
+    const b = req.body || {};
+    const id = b.id || ('blog_' + Date.now());
+    const slug =
+      b.slug ||
+      String(b.title || '')
+        .toLowerCase()
+        .trim()
+        .replace(/[\s\W-]+/g, '-')
+        .replace(/^-+|-+$/g, '') ||
+      ('post-' + Date.now());
+
+    if (isDbConnected) {
+      try {
+        await pool.query(
+          `INSERT INTO blogs (id, slug, title, category, date_label, read_time, img, excerpt, content, published, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+           ON CONFLICT (slug) DO UPDATE SET
+             title = EXCLUDED.title,
+             category = EXCLUDED.category,
+             date_label = EXCLUDED.date_label,
+             read_time = EXCLUDED.read_time,
+             img = EXCLUDED.img,
+             excerpt = EXCLUDED.excerpt,
+             content = EXCLUDED.content,
+             published = EXCLUDED.published,
+             updated_at = NOW()`,
+          [
+            id,
+            slug,
+            b.title || 'Untitled Post',
+            b.category || 'Buying Guide',
+            b.date_label || b.date || 'January 2026',
+            b.read_time || b.readTime || '4 min read',
+            b.img || '',
+            b.excerpt || '',
+            b.content || '',
+            b.published !== false
+          ]
+        );
+        return res.json({ ok: true, id, slug, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL save blog error:', err.message);
+      }
+    }
+    res.json({ ok: true, id, slug, storage: 'local' });
+  })
+);
+
+// DELETE /api/blogs/:id
+app.delete(
+  '/api/blogs/:id',
+  wrap(async (req, res) => {
+    const { id } = req.params;
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM blogs WHERE id = $1 OR slug = $1', [id]);
+      } catch (err) {
+        console.warn('PostgreSQL delete blog error:', err.message);
+      }
+    }
+    res.json({ ok: true });
+  })
+);
+
+// GET /api/contacts (Admin inquiries list)
+app.get(
+  '/api/contacts',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const rows = await pool.query('SELECT * FROM contacts ORDER BY created_at DESC LIMIT 200');
+        return res.json({ contacts: rows.rows, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL contacts query notice:', err.message);
+      }
+    }
+    const list = readJsonFile(CONTACTS_FILE, []);
+    res.json({ contacts: list, storage: 'file-json' });
+  })
+);
+
+// GET /api/wholesale (Admin wholesale applications list)
+app.get(
+  '/api/wholesale',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const rows = await pool.query('SELECT * FROM wholesale_applications ORDER BY created_at DESC LIMIT 200');
+        return res.json({ applications: rows.rows, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL wholesale applications query notice:', err.message);
+      }
+    }
+    const list = readJsonFile(WHOLESALE_FILE, []);
+    res.json({ applications: list, storage: 'file-json' });
   })
 );
 

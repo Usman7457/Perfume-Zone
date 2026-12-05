@@ -174,7 +174,7 @@
     "hours": "Monday – Saturday: 09:30 AM – 5:30 PM\nSunday: 11:00 AM – 5:00 PM",
     "email": "support@perfumezone.uk",
     "wholesaleEmail": "wholesale@perfumezone.uk",
-    "phone": "+44 (0) 20 7946 0991",
+    "phone": "+44 7897 530518",
     "website": "perfumezone.uk",
     "deliveryAssurance": "All UK orders placed before 2:00 PM Monday through Friday are dispatched on the same business day in signature insulated fragrance boxes."
   },
@@ -229,7 +229,7 @@
           {
             "id": "faq-3",
             "q": "What payment options do you accept?",
-            "a": "We accept all major credit and debit cards (Visa, Mastercard, American Express), Apple Pay, Google Pay, PayPal, and Klarna (Pay in 3 installments). We also offer Cash on Delivery for select UK mainland addresses."
+            "a": "We accept all major credit and debit cards (Visa, Mastercard, American Express), Apple Pay, Google Pay, PayPal, and Klarna (Pay in 3 installments)."
           }
         ]
       },
@@ -316,7 +316,7 @@
     "aboutText": "The UK's premier destination for luxurious Arabian perfumes, rare Oud, and artisan Extrait De Parfum.",
     "contactWebsite": "https://perfumezone.uk",
     "contactEmail": "support@perfumezone.uk",
-    "contactPhone": "+44 (0) 20 7946 0991",
+    "contactPhone": "+44 7897 530518",
     "copyrightText": "© 2026 Perfume Zone UK. All rights reserved.",
     "newsletterTitle": "Join the Perfume Zone Circle",
     "newsletterSubtitle": "Subscribe to receive private sale updates, new Arabian fragrance arrivals, and 10% off your first order.",
@@ -324,7 +324,7 @@
       { "platform": "Instagram", "url": "https://instagram.com/perfume_zone21" },
       { "platform": "LinkedIn", "url": "https://www.linkedin.com/in/perfume-zone-b0b687443" },
       { "platform": "TikTok", "url": "https://www.tiktok.com/@user8350399294532" },
-      { "platform": "Facebook", "url": "https://www.facebook.com/perfumezonesouthampton" }
+      { "platform": "Facebook", "url": "https://www.facebook.com/PerfumeZone21" }
     ],
     "companyLinks": [
       { "label": "About Us", "to": "/pages/about-us" },

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { getProducts, getSiteContent } from '../api.js';
 import Carousel from '../components/Carousel.jsx';
 import ProductCard from '../components/ProductCard.jsx';
+import { ProductCarouselSkeleton } from '../components/Skeletons.jsx';
 import { TruckIcon, ShieldIcon, LockIcon } from '../components/Icons.jsx';
 
 const DEFAULT_HERO = [
@@ -115,6 +116,7 @@ function Hero({ slides }) {
 
 export default function Home() {
   const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [homeData, setHomeData] = useState(() => getSiteContent().home || {});
 
   useEffect(() => {
@@ -131,11 +133,15 @@ export default function Home() {
 
   useEffect(() => {
     let ignore = false;
+    setLoading(true);
     getProducts({ limit: 12 })
       .then((r) => {
         if (!ignore && r?.products) setItems(r.products);
       })
-      .catch(() => { });
+      .catch(() => { })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
     return () => {
       ignore = true;
     };
@@ -158,17 +164,19 @@ export default function Home() {
           </p>
         </div>
 
-        <Carousel>
-          {items.length ? (
-            items.map((p) => (
+        {loading ? (
+          <ProductCarouselSkeleton count={4} />
+        ) : items.length ? (
+          <Carousel>
+            {items.map((p) => (
               <div className="slide" key={p.id}>
                 <ProductCard p={p} />
               </div>
-            ))
-          ) : (
-            <p className="empty">Gathering perfumes...</p>
-          )}
-        </Carousel>
+            ))}
+          </Carousel>
+        ) : (
+          <p className="empty center">No fragrances available right now.</p>
+        )}
 
         <div className="center">
           <Link to="/collections/new-releases" className="btn ghost">

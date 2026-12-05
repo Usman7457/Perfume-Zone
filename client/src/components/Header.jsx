@@ -104,8 +104,13 @@ export default function Header() {
         </div>
 
         <Link to="/" className="logo" aria-label="Perfume Zone home" onClick={closeAll}>
-          <span className="logo-mark">PERFUME ZONE</span>
-          <span className="logo-sub">perfumezone.uk</span>
+          <img
+            src="/perfume-zone.png"
+            alt="Perfume Zone UK"
+            className="logo-img"
+            width="150"
+            height="100"
+          />
         </Link>
 
         <div className="header-actions">

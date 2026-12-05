@@ -9,7 +9,7 @@ const DEFAULT_SOCIAL_LINKS = [
   { platform: 'Instagram', url: 'https://instagram.com/perfume_zone21' },
   { platform: 'LinkedIn', url: 'https://www.linkedin.com/in/perfume-zone-b0b687443' },
   { platform: 'TikTok', url: 'https://www.tiktok.com/@user8350399294532' },
-  { platform: 'Facebook', url: 'https://www.facebook.com/perfumezonesouthampton' }
+  { platform: 'Facebook', url: 'https://www.facebook.com/PerfumeZone21' }
 ];
 
 function getSocialIcon(platform = '') {
@@ -41,7 +41,7 @@ export default function Footer() {
   const submit = async (e) => {
     e.preventDefault();
     const r = await subscribe(email).catch(() => ({}));
-    setMsg(r.ok ? 'Welcome to Perfume Zone! Your 10% off code is PERFUME10.' : 'Please enter a valid email.');
+    setMsg(r.ok ? 'Welcome to Perfume Zone! Your 10% off code is PERFUME10.' : (r.error || 'Please enter a valid email.'));
     if (r.ok) setEmail('');
   };
 

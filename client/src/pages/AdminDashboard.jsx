@@ -3,36 +3,35 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../components/AuthContext.jsx';
 import {
   money,
-  getAllLocalProducts,
+  fetchAdminDashboardData,
   saveProductAdmin,
   deleteProductAdmin,
-  clearCustomProducts,
-  getAllOrdersAdmin,
-  fetchAllOrdersAdmin,
   updateOrderAdmin,
   deleteOrderAdmin,
-  getBlogs,
   saveBlogAdmin,
   deleteBlogAdmin,
   resetBlogsAdmin,
   getSiteSettings,
   saveSiteSettings,
   resetSiteSettings,
-  getSubscribersAdmin,
   deleteSubscriberAdmin,
   DISCOUNT_CATEGORIES,
-  getCategoryDiscounts,
   saveCategoryDiscount,
   toggleCategoryDiscount,
   deleteCategoryDiscount
 } from '../api.js';
+import { version as clientPkgVersion } from '../../package.json';
 import { ShieldIcon, TruckIcon, UserIcon, CheckIcon, BagIcon, HeartIcon, TagIcon } from '../components/Icons.jsx';
 import CmsEditor from '../components/CmsEditor.jsx';
 import ImageUploadField from '../components/ImageUploadField.jsx';
 import AdminCharts from '../components/AdminCharts.jsx';
 import ConfirmModal from '../components/ConfirmModal.jsx';
+import { AdminTableSkeleton, AdminChartsSkeleton } from '../components/Skeletons.jsx';
+import Pagination, { useTablePagination } from '../components/Pagination.jsx';
 import ImportProducts from './ImportProducts.jsx';
 import { exportOrdersExcel, exportProductsExcel, exportSubscribersExcel } from '../utils/excelReports.js';
+
+const WEBSITE_VERSION = `v${clientPkgVersion || '1.2.0'}`;
 
 const EMPTY_PRODUCT_FORM = {
   handle: '',
@@ -107,6 +106,7 @@ export const AVAILABLE_PRODUCT_CATEGORIES = [
   { value: 'best-sellers', label: "Best Sellers", group: 'Highlights' },
   { value: 'sale', label: "Sale & Promotional Clearance", group: 'Highlights' },
   // Formats
+  { value: 'oils', label: "Oils", group: 'Formats' },
   { value: 'perfume-oils', label: "Concentrated Perfume Oils (Attar)", group: 'Formats' },
   { value: 'fragrance-sets', label: "Fragrance Gift & Discovery Sets", group: 'Formats' },
   { value: 'deodorants', label: "Perfumed Deodorants & Body Sprays", group: 'Formats' },
@@ -167,7 +167,34 @@ export default function AdminDashboard() {
   const [blogs, setBlogs] = useState([]);
   const [settings, setSettings] = useState(getSiteSettings());
   const [subscribers, setSubscribers] = useState([]);
+  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [loadingOrders, setLoadingOrders] = useState(true);
+  const [loadingBlogs, setLoadingBlogs] = useState(true);
+  const [loadingDiscounts, setLoadingDiscounts] = useState(true);
+  const [loadingSubscribers, setLoadingSubscribers] = useState(true);
   const [toast, setToast] = useState('');
+  const refreshSeqRef = useRef(0);
+
+  // Form & table refs for smooth scroll-to-editor / pagination
+  const productFormRef = useRef(null);
+  const orderFormRef = useRef(null);
+  const blogFormRef = useRef(null);
+  const userFormRef = useRef(null);
+  const discountFormRef = useRef(null);
+  const productsTableRef = useRef(null);
+  const ordersTableRef = useRef(null);
+  const blogsTableRef = useRef(null);
+  const usersTableRef = useRef(null);
+  const subsTableRef = useRef(null);
+  const discountsTableRef = useRef(null);
+
+  const scrollToForm = (ref) => {
+    setTimeout(() => {
+      if (ref?.current) {
+        ref.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 80);
+  };
 
   // Products tab states
   const [prodQuery, setProdQuery] = useState('');
@@ -214,8 +241,7 @@ export default function AdminDashboard() {
   const [userForm, setUserForm] = useState(EMPTY_USER_FORM);
 
   // Discounts tab states
-  const discountFormRef = useRef(null);
-  const [discounts, setDiscounts] = useState(getCategoryDiscounts());
+  const [discounts, setDiscounts] = useState([]);
   const [editingDiscount, setEditingDiscount] = useState(null);
   const [discountForm, setDiscountForm] = useState(EMPTY_DISCOUNT_FORM);
   const [catSearch, setCatSearch] = useState('');
@@ -265,12 +291,7 @@ export default function AdminDashboard() {
     });
   };
 
-  const refreshAll = async () => {
-    setProducts(getAllLocalProducts());
-    setOrders(getAllOrdersAdmin());
-    const syncedOrders = await fetchAllOrdersAdmin();
-    if (Array.isArray(syncedOrders)) setOrders(syncedOrders);
-    setBlogs(getBlogs(true));
+  const syncLocalSettings = () => {
     const s = getSiteSettings();
     setSettings(s);
     setAnnouncementsText((s.announcements || []).join('\n'));
@@ -288,25 +309,47 @@ export default function AdminDashboard() {
       popupCtaText: s.popupCtaText || '',
       popupCtaLink: s.popupCtaLink || ''
     });
-    const subs = await getSubscribersAdmin();
-    setSubscribers(Array.isArray(subs) ? subs : []);
-    setDiscounts(getCategoryDiscounts());
+  };
+
+  const refreshAll = async () => {
+    const reqId = ++refreshSeqRef.current;
+    syncLocalSettings();
+
+    try {
+      const data = await fetchAdminDashboardData();
+      if (reqId !== refreshSeqRef.current) return;
+
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+      if (Array.isArray(data.blogs)) setBlogs(data.blogs);
+      if (Array.isArray(data.discounts)) setDiscounts(data.discounts);
+      if (Array.isArray(data.subscribers)) setSubscribers(data.subscribers);
+    } finally {
+      if (reqId === refreshSeqRef.current) {
+        setLoadingProducts(false);
+        setLoadingOrders(false);
+        setLoadingBlogs(false);
+        setLoadingDiscounts(false);
+        setLoadingSubscribers(false);
+      }
+    }
   };
 
   useEffect(() => {
     refreshAll();
-    const onChange = () => refreshAll();
-    window.addEventListener('pz:products-change', onChange);
-    window.addEventListener('pz:orders-change', onChange);
-    window.addEventListener('pz:blogs-change', onChange);
-    window.addEventListener('pz:settings-change', onChange);
-    window.addEventListener('pz:discounts-change', onChange);
+    const onDataChange = () => refreshAll();
+    const onSettingsChange = () => syncLocalSettings();
+    window.addEventListener('pz:products-change', onDataChange);
+    window.addEventListener('pz:orders-change', onDataChange);
+    window.addEventListener('pz:blogs-change', onDataChange);
+    window.addEventListener('pz:discounts-change', onDataChange);
+    window.addEventListener('pz:settings-change', onSettingsChange);
     return () => {
-      window.removeEventListener('pz:products-change', onChange);
-      window.removeEventListener('pz:orders-change', onChange);
-      window.removeEventListener('pz:blogs-change', onChange);
-      window.removeEventListener('pz:settings-change', onChange);
-      window.removeEventListener('pz:discounts-change', onChange);
+      window.removeEventListener('pz:products-change', onDataChange);
+      window.removeEventListener('pz:orders-change', onDataChange);
+      window.removeEventListener('pz:blogs-change', onDataChange);
+      window.removeEventListener('pz:discounts-change', onDataChange);
+      window.removeEventListener('pz:settings-change', onSettingsChange);
     };
   }, []);
 
@@ -340,6 +383,13 @@ export default function AdminDashboard() {
       );
     });
   }, [orders, orderQuery, orderStatusFilter]);
+
+  const prodPag = useTablePagination(filteredProducts, 15, `${prodQuery}|${prodBrand}`);
+  const orderPag = useTablePagination(filteredOrders, 15, `${orderQuery}|${orderStatusFilter}`);
+  const blogPag = useTablePagination(blogs, 10, '');
+  const userPag = useTablePagination(allUsers, 15, '');
+  const subPag = useTablePagination(subscribers, 15, '');
+  const discountPag = useTablePagination(discounts, 10, '');
 
   if (!user || !isAdmin) {
     return (
@@ -400,12 +450,21 @@ export default function AdminDashboard() {
     setProdForm(EMPTY_PRODUCT_FORM);
     setProdCatDropdownOpen(false);
     setProdCatSearch('');
+    scrollToForm(productFormRef);
   };
 
   const openEditProduct = (p) => {
     setEditingProduct(p.handle);
     setProdCatDropdownOpen(false);
     setProdCatSearch('');
+    const colsArr = Array.isArray(p.collections)
+      ? p.collections
+      : String(p.collections || '')
+          .split(/[|,]/)
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+    const formatNoteField = (val) =>
+      Array.isArray(val) ? val.join(', ') : String(val || '');
     setProdForm({
       handle: p.handle || '',
       title: p.title || '',
@@ -413,20 +472,21 @@ export default function AdminDashboard() {
       price: String(p._base_price != null ? p._base_price : (p.price ?? '')),
       compare_at_price: p._base_compare_at !== undefined ? (p._base_compare_at ? String(p._base_compare_at) : '') : (p.compare_at_price ? String(p.compare_at_price) : ''),
       size: p.size || '100ml Eau de Parfum',
-      collectionsText: Array.isArray(p.collections) ? p.collections.join(', ') : '',
+      collectionsText: colsArr.length ? colsArr.join(', ') : 'all',
       image_url: p.image_url || '',
       image_url_2: p.image_url_2 || '',
       description: p.description || '',
-      topNotes: Array.isArray(p.notes?.top) ? p.notes.top.join(', ') : '',
-      middleNotes: Array.isArray(p.notes?.middle) ? p.notes.middle.join(', ') : '',
-      baseNotes: Array.isArray(p.notes?.base) ? p.notes.base.join(', ') : '',
-      in_stock: p.in_stock !== false,
+      topNotes: formatNoteField(p.notes?.top),
+      middleNotes: formatNoteField(p.notes?.middle),
+      baseNotes: formatNoteField(p.notes?.base),
+      in_stock: p.in_stock !== false && p.in_stock !== 0,
       sku: p.sku || ('PZ-' + String(p.id || 1).padStart(4, '0')),
       stock_quantity: p.stock_quantity != null ? String(p.stock_quantity) : '15'
     });
+    scrollToForm(productFormRef);
   };
 
-  const handleSaveProduct = (e) => {
+  const handleSaveProduct = async (e) => {
     e.preventDefault();
     if (!prodForm.title.trim() || !prodForm.price) return;
     const collections = prodForm.collectionsText
@@ -439,7 +499,7 @@ export default function AdminDashboard() {
         .map((s) => s.trim())
         .filter(Boolean);
 
-    saveProductAdmin({
+    await saveProductAdmin({
       handle: editingProduct !== 'new' ? editingProduct : prodForm.handle.trim(),
       title: prodForm.title.trim(),
       brand: prodForm.brand.trim() || 'Perfume Zone',
@@ -460,7 +520,7 @@ export default function AdminDashboard() {
       stock_quantity: prodForm.stock_quantity !== '' ? Math.max(0, parseInt(prodForm.stock_quantity, 10) || 0) : (prodForm.in_stock ? 15 : 0)
     });
     setEditingProduct(null);
-    refreshAll();
+    await refreshAll();
     notify('Product saved and synced across the storefront.');
   };
 
@@ -472,9 +532,9 @@ export default function AdminDashboard() {
       subtext: 'This product will be immediately removed from the storefront catalog.',
       confirmText: 'Delete Product',
       isDanger: true,
-      onConfirm: () => {
-        deleteProductAdmin(handle);
-        refreshAll();
+      onConfirm: async () => {
+        await deleteProductAdmin(handle);
+        await refreshAll();
         notify(`Deleted "${title}".`);
       }
     });
@@ -489,14 +549,15 @@ export default function AdminDashboard() {
       courier: ord.courier || 'Royal Mail Tracked 24',
       adminNote: ord.adminNote || ''
     });
+    scrollToForm(orderFormRef);
   };
 
-  const handleSaveOrder = (e) => {
+  const handleSaveOrder = async (e) => {
     e.preventDefault();
     if (!selectedOrder) return;
-    const updated = updateOrderAdmin(selectedOrder.id, orderEditForm);
+    const updated = await updateOrderAdmin(selectedOrder.id, orderEditForm);
     setSelectedOrder(updated);
-    refreshAll();
+    await refreshAll();
     notify(`Order ${selectedOrder.id} updated to "${orderEditForm.status}".`);
   };
 
@@ -508,10 +569,10 @@ export default function AdminDashboard() {
       subtext: 'This order record and all its customer details will be erased.',
       confirmText: 'Delete Order',
       isDanger: true,
-      onConfirm: () => {
-        deleteOrderAdmin(orderId);
+      onConfirm: async () => {
+        await deleteOrderAdmin(orderId);
         if (selectedOrder?.id === orderId) setSelectedOrder(null);
-        refreshAll();
+        await refreshAll();
         notify(`Order ${orderId} deleted.`);
       }
     });
@@ -524,6 +585,7 @@ export default function AdminDashboard() {
       ...EMPTY_BLOG_FORM,
       date: new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
     });
+    scrollToForm(blogFormRef);
   };
 
   const openEditBlog = (post) => {
@@ -539,12 +601,13 @@ export default function AdminDashboard() {
       content: post.content || '',
       published: post.published !== false
     });
+    scrollToForm(blogFormRef);
   };
 
-  const handleSaveBlog = (e) => {
+  const handleSaveBlog = async (e) => {
     e.preventDefault();
     if (!blogForm.title.trim()) return;
-    saveBlogAdmin({
+    await saveBlogAdmin({
       ...blogForm,
       id: editingBlog !== 'new' ? editingBlog : undefined,
       img:
@@ -552,7 +615,7 @@ export default function AdminDashboard() {
         'https://images.unsplash.com/photo-1541643600914-78b084683601?w=800&q=80'
     });
     setEditingBlog(null);
-    refreshAll();
+    await refreshAll();
     notify('Blog article saved and synced to Fragrance Insights.');
   };
 
@@ -564,9 +627,9 @@ export default function AdminDashboard() {
       subtext: 'This article will be unpublished and removed from Fragrance Insights.',
       confirmText: 'Delete Post',
       isDanger: true,
-      onConfirm: () => {
-        deleteBlogAdmin(id);
-        refreshAll();
+      onConfirm: async () => {
+        await deleteBlogAdmin(id);
+        await refreshAll();
         notify(`Deleted blog "${title}".`);
       }
     });
@@ -591,6 +654,7 @@ export default function AdminDashboard() {
   const openNewUser = () => {
     setEditingUser('new');
     setUserForm(EMPTY_USER_FORM);
+    scrollToForm(userFormRef);
   };
 
   const openEditUser = (u) => {
@@ -606,13 +670,14 @@ export default function AdminDashboard() {
       city: u.city || '',
       postcode: u.postcode || ''
     });
+    scrollToForm(userFormRef);
   };
 
-  const handleSaveUser = (e) => {
+  const handleSaveUser = async (e) => {
     e.preventDefault();
-    const res = saveUserAdmin(userForm);
-    if (!res.ok) {
-      notify(res.error || 'Failed to save user account.');
+    const res = await saveUserAdmin(userForm);
+    if (!res?.ok) {
+      notify(res?.error || 'Failed to save user account.');
       return;
     }
     setEditingUser(null);
@@ -620,19 +685,11 @@ export default function AdminDashboard() {
   };
 
   // --- Handlers: Category Discounts ---
-  const scrollToDiscountForm = () => {
-    setTimeout(() => {
-      if (discountFormRef.current) {
-        discountFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }, 60);
-  };
-
   const openNewDiscount = () => {
     setDiscountForm(EMPTY_DISCOUNT_FORM);
     setEditingDiscount('new');
     setCatDropdownOpen(false);
-    scrollToDiscountForm();
+    scrollToForm(discountFormRef);
   };
 
   const openEditDiscount = (d) => {
@@ -655,7 +712,7 @@ export default function AdminDashboard() {
     });
     setEditingDiscount(d.id);
     setCatDropdownOpen(false);
-    scrollToDiscountForm();
+    scrollToForm(discountFormRef);
   };
 
   const handleToggleCategorySelection = (catValue) => {
@@ -681,7 +738,7 @@ export default function AdminDashboard() {
     });
   };
 
-  const handleSaveDiscount = (e) => {
+  const handleSaveDiscount = async (e) => {
     e.preventDefault();
     if (!discountForm.title.trim()) {
       notify('Please enter a promotion title.');
@@ -697,7 +754,7 @@ export default function AdminDashboard() {
       return;
     }
     const cats = discountForm.categories && discountForm.categories.length ? discountForm.categories : ['all'];
-    saveCategoryDiscount({
+    await saveCategoryDiscount({
       ...discountForm,
       categories: cats,
       category: cats.join(', '),
@@ -706,13 +763,13 @@ export default function AdminDashboard() {
     setEditingDiscount(null);
     setDiscountForm(EMPTY_DISCOUNT_FORM);
     setCatDropdownOpen(false);
-    refreshAll();
+    await refreshAll();
     notify(`Promotion "${discountForm.title}" saved successfully! Store prices updated.`);
   };
 
-  const handleToggleDiscount = (id) => {
-    const updated = toggleCategoryDiscount(id);
-    refreshAll();
+  const handleToggleDiscount = async (id) => {
+    const updated = await toggleCategoryDiscount(id);
+    await refreshAll();
     if (updated) {
       notify(`Promotion "${updated.title}" is now ${updated.active ? 'ACTIVE' : 'PAUSED'}.`);
     }
@@ -726,9 +783,9 @@ export default function AdminDashboard() {
       subtext: 'This will restore standard original prices on all associated fragrances immediately.',
       confirmText: 'Delete Promotion',
       isDanger: true,
-      onConfirm: () => {
-        deleteCategoryDiscount(d.id);
-        refreshAll();
+      onConfirm: async () => {
+        await deleteCategoryDiscount(d.id);
+        await refreshAll();
         notify(`Deleted promotion "${d.title}".`);
       }
     });
@@ -825,17 +882,29 @@ export default function AdminDashboard() {
                   <NavLink to="/admin/products" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
                     <BagIcon />
                     <span>Products</span>
-                    <span className="dash-count-pill">{products.length}</span>
+                    {loadingProducts ? (
+                      <span className="dash-count-pill skeleton-pill" aria-hidden="true" />
+                    ) : (
+                      <span className="dash-count-pill">{products.length}</span>
+                    )}
                   </NavLink>
                   <NavLink to="/admin/discounts" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
                     <TagIcon />
                     <span>Category Discounts</span>
-                    <span className="dash-count-pill active-promo">{activeDiscountsCount}</span>
+                    {loadingDiscounts ? (
+                      <span className="dash-count-pill skeleton-pill" aria-hidden="true" />
+                    ) : (
+                      <span className="dash-count-pill active-promo">{activeDiscountsCount}</span>
+                    )}
                   </NavLink>
                   <NavLink to="/admin/orders" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
                     <TruckIcon />
                     <span>Orders</span>
-                    <span className="dash-count-pill">{orders.length}</span>
+                    {loadingOrders ? (
+                      <span className="dash-count-pill skeleton-pill" aria-hidden="true" />
+                    ) : (
+                      <span className="dash-count-pill">{orders.length}</span>
+                    )}
                   </NavLink>
                   <NavLink to="/admin/import" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
                     <CheckIcon /> <span>Excel / CSV Import</span>
@@ -852,7 +921,11 @@ export default function AdminDashboard() {
                   <NavLink to="/admin/blogs" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
                     <HeartIcon />
                     <span>Blog Posts</span>
-                    <span className="dash-count-pill">{blogs.length}</span>
+                    {loadingBlogs ? (
+                      <span className="dash-count-pill skeleton-pill" aria-hidden="true" />
+                    ) : (
+                      <span className="dash-count-pill">{blogs.length}</span>
+                    )}
                   </NavLink>
                   <NavLink to="/admin/content" className={({ isActive }) => 'dash-nav-link' + (isActive ? ' active' : '')}>
                     <TagIcon /> <span>Offers &amp; Banners</span>
@@ -878,6 +951,7 @@ export default function AdminDashboard() {
               >
                 Sign Out
               </button>
+              <div className="dash-version-text">Website Version: {WEBSITE_VERSION}</div>
             </div>
           </aside>
 
@@ -888,7 +962,7 @@ export default function AdminDashboard() {
               <div className="dash-stack">
                 <div className="dash-header-bar">
                   <div>
-                    <span className="eyebrow">Storefront Management Console</span>
+                    <span className="eyebrow">Storefront Management Console • Version {WEBSITE_VERSION}</span>
                     <h1>Admin Dashboard</h1>
                     <p className="muted" style={{ margin: 0 }}>
                       Manage fragrances, fulfillment tracking, blog articles, offers, and customer accounts in real time.
@@ -915,32 +989,68 @@ export default function AdminDashboard() {
                       <span className="stat-label">Gross Revenue</span>
                       <span className="stat-icon-badge"><BagIcon /></span>
                     </div>
-                    <strong className="stat-value">{money(totalRevenue)}</strong>
-                    <span className="stat-sub">Excludes cancelled orders</span>
+                    {loadingOrders ? (
+                      <>
+                        <div className="skeleton-line skeleton-stat-val" />
+                        <div className="skeleton-line skeleton-stat-sub" />
+                      </>
+                    ) : (
+                      <>
+                        <strong className="stat-value">{money(totalRevenue)}</strong>
+                        <span className="stat-sub">Excludes cancelled orders</span>
+                      </>
+                    )}
                   </div>
                   <div className="stat-card">
                     <div className="stat-card-top">
                       <span className="stat-label">Total Orders</span>
                       <span className="stat-icon-badge"><TruckIcon /></span>
                     </div>
-                    <strong className="stat-value">{orders.length}</strong>
-                    <span className="stat-sub">{pendingOrdersCount} active fulfillment</span>
+                    {loadingOrders ? (
+                      <>
+                        <div className="skeleton-line skeleton-stat-val" />
+                        <div className="skeleton-line skeleton-stat-sub" />
+                      </>
+                    ) : (
+                      <>
+                        <strong className="stat-value">{orders.length}</strong>
+                        <span className="stat-sub">{pendingOrdersCount} active fulfillment</span>
+                      </>
+                    )}
                   </div>
                   <div className="stat-card">
                     <div className="stat-card-top">
                       <span className="stat-label">Catalog Products</span>
                       <span className="stat-icon-badge"><ShieldIcon /></span>
                     </div>
-                    <strong className="stat-value">{products.length}</strong>
-                    <span className="stat-sub">Active across {brands.length - 1} brands</span>
+                    {loadingProducts ? (
+                      <>
+                        <div className="skeleton-line skeleton-stat-val" />
+                        <div className="skeleton-line skeleton-stat-sub" />
+                      </>
+                    ) : (
+                      <>
+                        <strong className="stat-value">{products.length}</strong>
+                        <span className="stat-sub">Active across {Math.max(0, brands.length - 1)} brands</span>
+                      </>
+                    )}
                   </div>
                   <div className="stat-card">
                     <div className="stat-card-top">
                       <span className="stat-label">Blog Articles</span>
                       <span className="stat-icon-badge"><HeartIcon /></span>
                     </div>
-                    <strong className="stat-value">{blogs.length}</strong>
-                    <span className="stat-sub">{publishedBlogsCount} published live</span>
+                    {loadingBlogs ? (
+                      <>
+                        <div className="skeleton-line skeleton-stat-val" />
+                        <div className="skeleton-line skeleton-stat-sub" />
+                      </>
+                    ) : (
+                      <>
+                        <strong className="stat-value">{blogs.length}</strong>
+                        <span className="stat-sub">{publishedBlogsCount} published live</span>
+                      </>
+                    )}
                   </div>
                   <div className="stat-card">
                     <div className="stat-card-top">
@@ -955,21 +1065,43 @@ export default function AdminDashboard() {
                       <span className="stat-label">Category Promotions</span>
                       <span className="stat-icon-badge"><TagIcon /></span>
                     </div>
-                    <strong className="stat-value">{activeDiscountsCount} Active</strong>
-                    <span className="stat-sub">{discounts.length} rules configured</span>
+                    {loadingDiscounts ? (
+                      <>
+                        <div className="skeleton-line skeleton-stat-val" />
+                        <div className="skeleton-line skeleton-stat-sub" />
+                      </>
+                    ) : (
+                      <>
+                        <strong className="stat-value">{activeDiscountsCount} Active</strong>
+                        <span className="stat-sub">{discounts.length} rules configured</span>
+                      </>
+                    )}
                   </div>
                   <div className="stat-card">
                     <div className="stat-card-top">
                       <span className="stat-label">Newsletter List</span>
                       <span className="stat-icon-badge"><CheckIcon /></span>
                     </div>
-                    <strong className="stat-value">{subscribers.length}</strong>
-                    <span className="stat-sub">Verified email signups</span>
+                    {loadingSubscribers ? (
+                      <>
+                        <div className="skeleton-line skeleton-stat-val" />
+                        <div className="skeleton-line skeleton-stat-sub" />
+                      </>
+                    ) : (
+                      <>
+                        <strong className="stat-value">{subscribers.length}</strong>
+                        <span className="stat-sub">Verified email signups</span>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {/* VISUAL CHARTS & ANALYTICS (Column, Area, and Line Charts) */}
-                <AdminCharts orders={orders} products={products} subscribers={subscribers} />
+                {loadingProducts || loadingOrders ? (
+                  <AdminChartsSkeleton />
+                ) : (
+                  <AdminCharts orders={orders} products={products} subscribers={subscribers} />
+                )}
 
                 <div className="dash-card">
                   <div className="dash-card-head">
@@ -1015,6 +1147,9 @@ export default function AdminDashboard() {
                     <Link to="/admin/orders" className="login-hint">View All Orders →</Link>
                   </div>
                   <div className="admin-table-wrap">
+                    {loadingOrders ? (
+                      <AdminTableSkeleton rows={4} cols={5} />
+                    ) : (
                     <table className="admin-table">
                       <thead>
                         <tr>
@@ -1059,6 +1194,7 @@ export default function AdminDashboard() {
                         ))}
                       </tbody>
                     </table>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1080,41 +1216,20 @@ export default function AdminDashboard() {
                       type="button"
                       className="btn btn-pdf-export"
                       onClick={() => {
-                        exportProductsExcel(filteredProducts.length ? filteredProducts : products);
-                        notify('Downloaded Products Catalog (Excel .xlsx)');
+                        const res = exportProductsExcel(filteredProducts.length ? filteredProducts : products);
+                        notify(res?.ok === false ? res.error : 'Downloaded Products Catalog Report');
                       }}
-                      title="Download products catalog inventory as Excel (.xlsx)"
+                      title="Download products catalog inventory report"
                     >
-                      ⬇ Download Report (Excel)
+                      ⬇ Download Report
                     </button>
                     <button type="button" className="btn" onClick={openNewProduct}>+ Add Product</button>
                     <Link to="/admin/import" className="btn ghost">Import Excel</Link>
-                    <button
-                      type="button"
-                      className="btn ghost"
-                      onClick={() => {
-                        requestConfirm({
-                          title: 'Reset Product Catalog',
-                          itemName: 'All Custom Products',
-                          message: 'Are you sure you want to restore default base catalog and clear all local product overrides',
-                          subtext: 'Any manually created or imported products will be reset to factory defaults.',
-                          confirmText: 'Reset Catalog',
-                          isDanger: true,
-                          onConfirm: () => {
-                            clearCustomProducts();
-                            refreshAll();
-                            notify('Product catalog restored to default seed.');
-                          }
-                        });
-                      }}
-                    >
-                      Reset Catalog
-                    </button>
                   </div>
                 </div>
 
                 {editingProduct && (
-                  <form onSubmit={handleSaveProduct} className="admin-form-panel">
+                  <form ref={productFormRef} onSubmit={handleSaveProduct} className="admin-form-panel">
                     <div className="dash-card-head" style={{ marginBottom: 4, paddingBottom: 12 }}>
                       <h3>{editingProduct === 'new' ? 'Add New Product' : `Edit Product (${editingProduct})`}</h3>
                       <button type="button" className="link-inline-btn" onClick={() => setEditingProduct(null)}>
@@ -1195,14 +1310,14 @@ export default function AdminDashboard() {
                       <ImageUploadField
                         label="Primary Product Image (Choose File from Computer) *"
                         value={prodForm.image_url}
-                        onChange={(img) => setProdForm({ ...prodForm, image_url: img })}
+                        onChange={(img) => setProdForm((prev) => ({ ...prev, image_url: img }))}
                         previewHeight={140}
                         helpText="Select bottle image file from your device"
                       />
                       <ImageUploadField
                         label="Secondary Flacon / Packaging Image (Optional)"
                         value={prodForm.image_url_2}
-                        onChange={(img) => setProdForm({ ...prodForm, image_url_2: img })}
+                        onChange={(img) => setProdForm((prev) => ({ ...prev, image_url_2: img }))}
                         previewHeight={140}
                         helpText="Select hover image or packaging box file"
                       />
@@ -1406,7 +1521,15 @@ export default function AdminDashboard() {
                   </select>
                 </div>
 
-                <div className="admin-table-wrap">
+                <div ref={productsTableRef} className="admin-table-wrap">
+                  {loadingProducts ? (
+                    <AdminTableSkeleton rows={8} cols={6} />
+                  ) : filteredProducts.length === 0 ? (
+                    <p className="muted" style={{ padding: '16px 0', margin: 0 }}>
+                      No products found in the database yet. Click <strong>+ Add Product</strong> or <strong>Import Excel</strong> to add your fragrances.
+                    </p>
+                  ) : (
+                  <>
                   <table className="admin-table">
                     <thead>
                       <tr>
@@ -1419,7 +1542,7 @@ export default function AdminDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredProducts.slice(0, 60).map((p) => {
+                      {prodPag.pageItems.map((p) => {
                         const inStock = p.in_stock !== false && p.in_stock !== 0;
                         const qty = p.stock_quantity != null ? p.stock_quantity : (inStock ? 15 : 0);
                         const sku = p.sku || ('PZ-' + String(p.id || 1).padStart(4, '0'));
@@ -1474,10 +1597,13 @@ export default function AdminDashboard() {
                       })}
                     </tbody>
                   </table>
-                  {filteredProducts.length > 60 && (
-                    <p className="muted small" style={{ marginTop: 12, marginBottom: 0 }}>
-                      Showing first 60 of {filteredProducts.length} matching products. Use the search box to filter specific items.
-                    </p>
+                  <Pagination
+                    {...prodPag}
+                    onPageChange={prodPag.setPage}
+                    itemLabel="products"
+                    scrollTargetRef={productsTableRef}
+                  />
+                  </>
                   )}
                 </div>
               </div>
@@ -1499,18 +1625,18 @@ export default function AdminDashboard() {
                       type="button"
                       className="btn btn-pdf-export"
                       onClick={() => {
-                        exportOrdersExcel(filteredOrders.length ? filteredOrders : orders);
-                        notify('Downloaded Orders Report (Excel .xlsx)');
+                        const res = exportOrdersExcel(filteredOrders.length ? filteredOrders : orders);
+                        notify(res?.ok === false ? res.error : 'Downloaded Orders Report');
                       }}
-                      title="Download orders report as Excel (.xlsx)"
+                      title="Download orders report"
                     >
-                      ⬇ Download Report (Excel)
+                      ⬇ Download Report
                     </button>
                   </div>
                 </div>
 
                 {selectedOrder && (
-                  <form onSubmit={handleSaveOrder} className="admin-form-panel">
+                  <form ref={orderFormRef} onSubmit={handleSaveOrder} className="admin-form-panel">
                     <div className="dash-card-head" style={{ marginBottom: 4, paddingBottom: 12 }}>
                       <div>
                         <h3>Manage Order {selectedOrder.id}</h3>
@@ -1588,7 +1714,15 @@ export default function AdminDashboard() {
                   </select>
                 </div>
 
-                <div className="admin-table-wrap">
+                <div ref={ordersTableRef} className="admin-table-wrap">
+                  {loadingOrders ? (
+                    <AdminTableSkeleton rows={6} cols={6} />
+                  ) : filteredOrders.length === 0 ? (
+                    <p className="muted" style={{ padding: '16px 0', margin: 0 }}>
+                      No matching orders found.
+                    </p>
+                  ) : (
+                  <>
                   <table className="admin-table">
                     <thead>
                       <tr>
@@ -1603,7 +1737,7 @@ export default function AdminDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredOrders.map((o) => (
+                      {orderPag.pageItems.map((o) => (
                         <tr key={o.id}>
                           <td data-label="Order"><strong>{o.id}</strong></td>
                           <td data-label="Customer">
@@ -1627,8 +1761,7 @@ export default function AdminDashboard() {
                               {o.paymentPlatform || (
                                 o.paymentMethod === 'googlepay' ? 'Google Pay' :
                                   o.paymentMethod === 'paypal' ? 'PayPal' :
-                                    o.paymentMethod === 'klarna' ? 'Klarna' :
-                                      o.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Stripe / Card'
+                                    o.paymentMethod === 'klarna' ? 'Klarna' : 'Stripe / Card'
                               )}
                             </span>
                           </td>
@@ -1654,6 +1787,14 @@ export default function AdminDashboard() {
                       ))}
                     </tbody>
                   </table>
+                  <Pagination
+                    {...orderPag}
+                    onPageChange={orderPag.setPage}
+                    itemLabel="orders"
+                    scrollTargetRef={ordersTableRef}
+                  />
+                  </>
+                  )}
                 </div>
               </div>
             )}
@@ -1701,7 +1842,7 @@ export default function AdminDashboard() {
                 </div>
 
                 {editingBlog && (
-                  <form onSubmit={handleSaveBlog} className="admin-form-panel">
+                  <form ref={blogFormRef} onSubmit={handleSaveBlog} className="admin-form-panel">
                     <div className="dash-card-head" style={{ marginBottom: 4, paddingBottom: 12 }}>
                       <h3>{editingBlog === 'new' ? 'Create New Blog Post' : 'Edit Blog Post'}</h3>
                       <button type="button" className="link-inline-btn" onClick={() => setEditingBlog(null)}>Cancel</button>
@@ -1784,7 +1925,11 @@ export default function AdminDashboard() {
                   </form>
                 )}
 
-                <div className="admin-table-wrap">
+                <div ref={blogsTableRef} className="admin-table-wrap">
+                  {loadingBlogs ? (
+                    <AdminTableSkeleton rows={4} cols={5} />
+                  ) : (
+                  <>
                   <table className="admin-table">
                     <thead>
                       <tr>
@@ -1796,7 +1941,7 @@ export default function AdminDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {blogs.map((post) => (
+                      {blogPag.pageItems.map((post) => (
                         <tr key={post.id}>
                           <td data-label="Title">
                             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1857,6 +2002,14 @@ export default function AdminDashboard() {
                       ))}
                     </tbody>
                   </table>
+                  <Pagination
+                    {...blogPag}
+                    onPageChange={blogPag.setPage}
+                    itemLabel="articles"
+                    scrollTargetRef={blogsTableRef}
+                  />
+                  </>
+                  )}
                 </div>
               </div>
             )}
@@ -2017,7 +2170,7 @@ export default function AdminDashboard() {
                     />
                     <div className="form-group">
                       <label>Button Label &amp; Target Link</label>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
+                      <div className="form-row-2" style={{ marginTop: 4 }}>
                         <input
                           type="text"
                           value={contentForm.popupCtaText}
@@ -2059,7 +2212,7 @@ export default function AdminDashboard() {
                   </div>
 
                   {editingUser && (
-                    <form onSubmit={handleSaveUser} className="admin-form-panel">
+                    <form ref={userFormRef} onSubmit={handleSaveUser} className="admin-form-panel">
                       <div className="dash-card-head" style={{ marginBottom: 4, paddingBottom: 12 }}>
                         <h3>{editingUser === 'new' ? 'Create New User' : `Edit User (${editingUser})`}</h3>
                         <button type="button" className="link-inline-btn" onClick={() => setEditingUser(null)}>Cancel</button>
@@ -2129,7 +2282,7 @@ export default function AdminDashboard() {
                     </form>
                   )}
 
-                  <div className="admin-table-wrap">
+                  <div ref={usersTableRef} className="admin-table-wrap">
                     <table className="admin-table">
                       <thead>
                         <tr>
@@ -2141,7 +2294,7 @@ export default function AdminDashboard() {
                         </tr>
                       </thead>
                       <tbody>
-                        {allUsers.map((u) => (
+                        {userPag.pageItems.map((u) => (
                           <tr key={u.email}>
                             <td data-label="Name"><strong>{u.name}</strong></td>
                             <td data-label="Email">{u.email}</td>
@@ -2168,8 +2321,8 @@ export default function AdminDashboard() {
                                         subtext: 'This user will no longer be able to log in to the admin panel.',
                                         confirmText: 'Delete User',
                                         isDanger: true,
-                                        onConfirm: () => {
-                                          deleteUserAdmin(u.email);
+                                        onConfirm: async () => {
+                                          await deleteUserAdmin(u.email);
                                           notify(`Deleted ${u.email}.`);
                                         }
                                       });
@@ -2184,6 +2337,12 @@ export default function AdminDashboard() {
                         ))}
                       </tbody>
                     </table>
+                    <Pagination
+                      {...userPag}
+                      onPageChange={userPag.setPage}
+                      itemLabel="users"
+                      scrollTargetRef={usersTableRef}
+                    />
                   </div>
                 </div>
 
@@ -2202,20 +2361,22 @@ export default function AdminDashboard() {
                           type="button"
                           className="btn btn-pdf-export"
                           onClick={() => {
-                            exportSubscribersExcel(subscribers);
-                            notify('Downloaded Subscribers List (Excel .xlsx)');
+                            const res = exportSubscribersExcel(subscribers);
+                            notify(res?.ok === false ? res.error : 'Downloaded Subscribers Report');
                           }}
-                          title="Download marketing subscribers list as Excel (.xlsx)"
+                          title="Download marketing subscribers report"
                         >
-                          ⬇ Download Report (Excel)
+                          ⬇ Download Report
                         </button>
                       </div>
                     )}
                   </div>
-                  {subscribers.length === 0 ? (
+                  {loadingSubscribers ? (
+                    <AdminTableSkeleton rows={4} cols={4} />
+                  ) : subscribers.length === 0 ? (
                     <p className="muted" style={{ margin: 0 }}>No newsletter subscribers recorded yet.</p>
                   ) : (
-                    <div className="admin-table-wrap">
+                    <div ref={subsTableRef} className="admin-table-wrap">
                       <table className="admin-table">
                         <thead>
                           <tr>
@@ -2226,7 +2387,7 @@ export default function AdminDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {subscribers.map((sub) => (
+                          {subPag.pageItems.map((sub) => (
                             <tr key={sub.email}>
                               <td data-label="Email"><strong>{sub.email}</strong></td>
                               <td data-label="Source">{sub.source || 'footer'}</td>
@@ -2236,9 +2397,9 @@ export default function AdminDashboard() {
                                   <button
                                     type="button"
                                     className="btn ghost danger-btn btn-sm"
-                                    onClick={() => {
-                                      deleteSubscriberAdmin(sub.email);
-                                      refreshAll();
+                                    onClick={async () => {
+                                      await deleteSubscriberAdmin(sub.email);
+                                      await refreshAll();
                                       notify(`Removed subscriber ${sub.email}.`);
                                     }}
                                   >
@@ -2250,6 +2411,12 @@ export default function AdminDashboard() {
                           ))}
                         </tbody>
                       </table>
+                      <Pagination
+                        {...subPag}
+                        onPageChange={subPag.setPage}
+                        itemLabel="subscribers"
+                        scrollTargetRef={subsTableRef}
+                      />
                     </div>
                   )}
                 </div>
@@ -2534,7 +2701,9 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  {discounts.length === 0 ? (
+                  {loadingDiscounts ? (
+                    <AdminTableSkeleton rows={4} cols={6} />
+                  ) : discounts.length === 0 ? (
                     <div className="empty-discounts-state">
                       <p className="muted">No category discount rules created yet.</p>
                       <button type="button" className="btn ghost" onClick={openNewDiscount}>
@@ -2542,7 +2711,7 @@ export default function AdminDashboard() {
                       </button>
                     </div>
                   ) : (
-                    <div className="admin-table-wrap">
+                    <div ref={discountsTableRef} className="admin-table-wrap">
                       <table className="admin-table">
                         <thead>
                           <tr>
@@ -2555,7 +2724,7 @@ export default function AdminDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {discounts.map((d) => {
+                          {discountPag.pageItems.map((d) => {
                             const catObj = DISCOUNT_CATEGORIES.find((c) => c.value === d.category);
                             const catLabel = catObj ? catObj.label : d.category;
                             return (
@@ -2601,7 +2770,7 @@ export default function AdminDashboard() {
                                   </span>
                                 </td>
                                 <td data-label="Created">
-                                  {d.createdAt ? new Date(d.createdAt).toLocaleDateString('en-GB') : '—'}
+                                  {(d.createdAt || d.created_at) ? new Date(d.createdAt || d.created_at).toLocaleDateString('en-GB') : '—'}
                                 </td>
                                 <td className="td-right" data-label="Actions">
                                   <div className="table-actions">
@@ -2633,6 +2802,12 @@ export default function AdminDashboard() {
                           })}
                         </tbody>
                       </table>
+                      <Pagination
+                        {...discountPag}
+                        onPageChange={discountPag.setPage}
+                        itemLabel="promotions"
+                        scrollTargetRef={discountsTableRef}
+                      />
                     </div>
                   )}
                 </div>

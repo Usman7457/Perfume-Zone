@@ -18,12 +18,150 @@
     {
       "id": "nav-4",
       "label": "FOR HIM",
-      "to": "/collections/for-him"
+      "to": "/collections/for-him",
+      "columns": [
+        {
+          "title": "POPULAR FOR HIM",
+          "links": [
+            {
+              "label": "AFNAN SUPREMACY INTENSE",
+              "to": "/collections/afnan"
+            },
+            {
+              "label": "ARMAF CLUB DE NUIT",
+              "to": "/collections/armaf"
+            },
+            {
+              "label": "RASASI HAWAS FOR MEN",
+              "to": "/collections/rasasi"
+            },
+            {
+              "label": "LATTAFA ASAD BOURBON",
+              "to": "/collections/lattafa"
+            },
+            {
+              "label": "VIEW ALL FOR HIM →",
+              "to": "/collections/for-him"
+            }
+          ]
+        },
+        {
+          "title": "SCENT PROFILES",
+          "links": [
+            {
+              "label": "SMOKY OUD & LEATHER",
+              "to": "/collections/for-him"
+            },
+            {
+              "label": "FRESH & CITRUS AQUATIC",
+              "to": "/collections/for-him"
+            },
+            {
+              "label": "ORIENTAL SPICE & AMBER",
+              "to": "/collections/for-him"
+            },
+            {
+              "label": "WOODY & VETIVER",
+              "to": "/collections/for-him"
+            }
+          ]
+        },
+        {
+          "title": "BY CONCENTRATION",
+          "links": [
+            {
+              "label": "EAU DE PARFUM (EDP)",
+              "to": "/collections/for-him"
+            },
+            {
+              "label": "EXTRAIT DE PARFUM",
+              "to": "/collections/for-him"
+            },
+            {
+              "label": "CONCENTRATED OILS (ATTAR)",
+              "to": "/collections/perfume-oils"
+            }
+          ]
+        }
+      ],
+      "feature": {
+        "label": "Discover The Men's Arabian Collection",
+        "to": "/collections/for-him"
+      }
     },
     {
       "id": "nav-5",
       "label": "FOR HER",
-      "to": "/collections/for-her"
+      "to": "/collections/for-her",
+      "columns": [
+        {
+          "title": "POPULAR FOR HER",
+          "links": [
+            {
+              "label": "LATTAFA YARA PINK",
+              "to": "/collections/lattafa"
+            },
+            {
+              "label": "RASASI HAWAS FOR HER",
+              "to": "/collections/rasasi"
+            },
+            {
+              "label": "LATTAFA KHAMRAH QAHWA",
+              "to": "/collections/lattafa"
+            },
+            {
+              "label": "SWISS ARABIAN SHAGHAF",
+              "to": "/collections/swiss-arabian"
+            },
+            {
+              "label": "VIEW ALL FOR HER →",
+              "to": "/collections/for-her"
+            }
+          ]
+        },
+        {
+          "title": "SCENT MOODS",
+          "links": [
+            {
+              "label": "SWEET GOURMAND & VANILLA",
+              "to": "/collections/for-her"
+            },
+            {
+              "label": "DAMASCUS ROSE & FLORAL",
+              "to": "/collections/for-her"
+            },
+            {
+              "label": "WARM AMBER & MUSK",
+              "to": "/collections/for-her"
+            },
+            {
+              "label": "FRUITY & EXOTIC BLENDS",
+              "to": "/collections/for-her"
+            }
+          ]
+        },
+        {
+          "title": "LUXURY CATEGORIES",
+          "links": [
+            {
+              "label": "PERFUMED HAIR & BODY MISTS",
+              "to": "/collections/for-her"
+            },
+            {
+              "label": "CONCENTRATED ATTARS",
+              "to": "/collections/perfume-oils"
+            },
+            {
+              "label": "DISCOVERY GIFT SETS",
+              "to": "/collections/fragrance-sets"
+            }
+          ]
+        }
+      ],
+      "feature": {
+        "label": "Explore The Women's Luxury Collection",
+        "to": "/collections/for-her"
+      }
     },
     {
       "id": "nav-6",

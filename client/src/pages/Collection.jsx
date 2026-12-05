@@ -2,6 +2,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { getProducts, getCollection, getCollectionSync } from '../api.js';
 import ProductCard from '../components/ProductCard.jsx';
+import { ProductGridSkeleton } from '../components/Skeletons.jsx';
 
 export default function Collection() {
   const { handle = 'all' } = useParams();
@@ -165,9 +166,7 @@ export default function Collection() {
       </div>
 
       {loading && !list.length ? (
-        <div className="center loading-state">
-          <p className="empty">Gathering fragrance collection…</p>
-        </div>
+        <ProductGridSkeleton count={8} />
       ) : (
         <div className="grid">
           {list.map((p) => (

@@ -8,7 +8,7 @@ export function getMailTransporter() {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = Number(process.env.SMTP_PORT || 465);
   const secure = process.env.SMTP_SECURE === 'true' || port === 465;
-  const user = process.env.SMTP_USER || 'usman.nxg@gmail.com';
+  const user = process.env.SMTP_USER || 'support@perfumezone.uk';
   // Strip spaces if user provided Google App Password with spaces (e.g. "abcd efgh ijkl mnop")
   const rawPass = process.env.SMTP_PASS || '';
   const pass = rawPass.replace(/\s+/g, '');
@@ -37,7 +37,50 @@ function getCurrencySymbol(code = 'GBP') {
 }
 
 /**
- * Send Order Placement notification email to store admin (usman.nxg@gmail.com)
+ * Common luxury email header component
+ */
+function renderEmailHeader(subtitle = 'LONDON • SOUTHAMPTON • LUXURY ARABIAN PERFUMERY') {
+  return `
+    <!-- Top Gold Gradient Accent Line -->
+    <div style="height: 4px; background: linear-gradient(90deg, #996515 0%, #d4af37 30%, #fceda6 50%, #d4af37 70%, #996515 100%);"></div>
+
+    <!-- Luxury Dark Header -->
+    <div style="background-color: #0f0f13; padding: 28px 24px; text-align: center; border-bottom: 1px solid #27272a;">
+      <h1 style="color: #ffffff; margin: 0; font-size: 26px; letter-spacing: 3.5px; font-weight: 800; font-family: 'Times New Roman', serif, -apple-system;">
+        PERFUME ZONE
+      </h1>
+      <p style="color: #d4af37; margin: 6px 0 0; font-size: 11.5px; letter-spacing: 2px; text-transform: uppercase; font-weight: 600;">
+        ${subtitle}
+      </p>
+    </div>
+  `;
+}
+
+/**
+ * Common luxury email footer component
+ */
+function renderEmailFooter(notificationTarget, extraNote = '') {
+  return `
+    <div style="border-top: 1px solid #e4e4e7; margin-top: 32px; padding-top: 24px; font-size: 12px; color: #71717a; text-align: center; line-height: 1.6;">
+      <p style="margin: 0 0 6px; font-weight: 600; color: #18181b;">
+        Perfume Zone UK • Premium Arabian Fragrance Boutique
+      </p>
+      <p style="margin: 0 0 6px;">
+        Unit 38 Marlands Shopping Centre, Civic Centre Road, Southampton, SO14 7SJ
+      </p>
+      <p style="margin: 0 0 8px;">
+        Concierge &amp; Support: <a href="mailto:support@perfumezone.uk" style="color: #b8860b; text-decoration: none; font-weight: 600;">support@perfumezone.uk</a>
+      </p>
+      ${extraNote ? `<p style="margin: 6px 0 0; font-size: 11px; color: #a1a1aa;">${extraNote}</p>` : ''}
+      <p style="margin: 10px 0 0; font-size: 11px; color: #a1a1aa;">
+        &copy; ${new Date().getFullYear()} Perfume Zone UK. All rights reserved.
+      </p>
+    </div>
+  `;
+}
+
+/**
+ * Send Order Placement notification email to store admin (support@perfumezone.uk)
  * and customer order confirmation copy.
  */
 export async function sendOrderConfirmationEmail(order) {
@@ -46,8 +89,8 @@ export async function sendOrderConfirmationEmail(order) {
     return { ok: false, error: 'Invalid order' };
   }
 
-  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'usman.nxg@gmail.com';
-  const senderEmail = process.env.SMTP_USER || 'perfumezone.store.uk@gmail.com';
+  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'support@perfumezone.uk';
+  const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'support@perfumezone.uk';
   const customerEmail = order.email;
   const currencySymbol = getCurrencySymbol(order.currency);
   const totalFormatted = `${currencySymbol}${Number(order.total || 0).toFixed(2)}`;
@@ -62,15 +105,23 @@ export async function sendOrderConfirmationEmail(order) {
   const itemsRowsHtml = (Array.isArray(order.items) ? order.items : [])
     .map(
       (item) => `
-      <tr style="border-bottom: 1px solid #e5e7eb;">
-        <td style="padding: 12px 8px; font-size: 14px; color: #111827;">
-          <strong>${item.title || 'Luxury Perfume'}</strong>
-          <br/>
-          <span style="font-size: 12px; color: #6b7280;">Brand: ${item.brand || 'Perfume Zone'} • Size: ${item.size || '100ml'}</span>
+      <tr style="border-bottom: 1px solid #f4f4f5;">
+        <td style="padding: 14px 12px; font-size: 14px; color: #18181b; vertical-align: top;">
+          <strong style="font-size: 14.5px; color: #09090b;">${item.title || 'Luxury Perfume'}</strong>
+          <div style="margin-top: 4px; font-size: 12px; color: #71717a;">
+            <span style="display: inline-block; background: #faf5eb; color: #854d0e; padding: 2px 7px; border-radius: 4px; font-weight: 600; border: 1px solid #fef08a;">${item.brand || 'Perfume Zone'}</span>
+            <span style="margin-left: 6px;">Size: ${item.size || '100ml'}</span>
+          </div>
         </td>
-        <td style="padding: 12px 8px; text-align: center; font-size: 14px; color: #111827;">${item.qty || 1}</td>
-        <td style="padding: 12px 8px; text-align: right; font-size: 14px; color: #111827;">${currencySymbol}${Number(item.price || 0).toFixed(2)}</td>
-        <td style="padding: 12px 8px; text-align: right; font-size: 14px; font-weight: 600; color: #111827;">
+        <td style="padding: 14px 12px; text-align: center; font-size: 14px; color: #18181b; vertical-align: middle;">
+          <span style="display: inline-block; background: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 12px; padding: 2px 8px; font-weight: 600;">
+            ${item.qty || 1}
+          </span>
+        </td>
+        <td style="padding: 14px 12px; text-align: right; font-size: 14px; color: #52525b; vertical-align: middle;">
+          ${currencySymbol}${Number(item.price || 0).toFixed(2)}
+        </td>
+        <td style="padding: 14px 12px; text-align: right; font-size: 14.5px; font-weight: 700; color: #09090b; vertical-align: middle;">
           ${currencySymbol}${((Number(item.price || 0)) * (Number(item.qty || 1))).toFixed(2)}
         </td>
       </tr>
@@ -94,70 +145,91 @@ export async function sendOrderConfirmationEmail(order) {
   <html>
   <head>
     <meta charset="utf-8">
-    <title>Order Confirmation #${order.id}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Order Confirmation #${order.id} — Perfume Zone UK</title>
   </head>
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
-    <div style="max-width: 650px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e5e7eb;">
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 32px 16px; color: #18181b; -webkit-font-smoothing: antialiased;">
+    <div style="max-width: 680px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04); border: 1px solid #e4e4e7;">
       
       <!-- Brand Header -->
-      <div style="background-color: #1a1a1a; padding: 24px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 24px; letter-spacing: 2px; font-weight: 700;">PERFUME ZONE</h1>
-        <p style="color: #c5a880; margin: 4px 0 0; font-size: 12px; letter-spacing: 1px; text-transform: uppercase;">London • Luxury Fragrances UK</p>
-      </div>
+      ${renderEmailHeader('ORDER CONFIRMATION &amp; DISPATCH NOTICE')}
 
       <!-- Notification Banner -->
-      <div style="background-color: #f0fdf4; border-bottom: 1px solid #bbf7d0; padding: 16px 24px; text-align: center;">
-        <span style="font-size: 18px; font-weight: 700; color: #166534;">🎉 New Order Received #${order.id}</span>
-        <p style="margin: 4px 0 0; font-size: 14px; color: #15803d;">Total: <strong>${totalFormatted}</strong> • Payment Platform: <strong>${paymentPlatformLabel}</strong></p>
+      <div style="background: linear-gradient(180deg, #fdfbf7 0%, #faf5eb 100%); border-bottom: 1px solid #fef08a; padding: 22px 28px; text-align: center;">
+        <div style="display: inline-block; background: rgba(212, 175, 55, 0.15); color: #854d0e; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 8px; border: 1px solid rgba(212, 175, 55, 0.3);">
+          ✓ Order Confirmed
+        </div>
+        <h2 style="margin: 0; font-size: 22px; font-weight: 800; color: #18181b; letter-spacing: -0.02em;">
+          Thank You For Your Order #${order.id}
+        </h2>
+        <p style="margin: 6px 0 0; font-size: 15px; color: #71717a;">
+          Total: <strong style="color: #b8860b; font-size: 16px;">${totalFormatted}</strong> • Payment Method: <strong>${paymentPlatformLabel}</strong>
+        </p>
       </div>
 
-      <div style="padding: 24px;">
-        <!-- Order & Payment Summary Cards -->
-        <div style="display: table; width: 100%; margin-bottom: 24px;">
-          <div style="display: table-cell; width: 50%; vertical-align: top; padding-right: 12px;">
-            <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px;">
-              <h3 style="margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280;">Order Details</h3>
-              <p style="margin: 0; font-size: 14px; line-height: 1.5;">
-                <strong>Order ID:</strong> ${order.id}<br/>
-                <strong>Status:</strong> ${order.status || 'Confirmed'}<br/>
-                <strong>Date:</strong> ${new Date(order.createdAt || Date.now()).toLocaleString('en-GB')}<br/>
-                <strong>Currency:</strong> ${order.currency || 'GBP'} (${currencySymbol})
-              </p>
-            </div>
-          </div>
-          <div style="display: table-cell; width: 50%; vertical-align: top; padding-left: 12px;">
-            <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px;">
-              <h3 style="margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280;">Payment Information</h3>
-              <p style="margin: 0; font-size: 14px; line-height: 1.5;">
-                <strong>Payment Platform:</strong> <span style="display: inline-block; background-color: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 4px; font-weight: 600;">${paymentPlatformLabel}</span><br/>
-                <strong>Method Code:</strong> ${order.paymentMethod || 'card'}<br/>
-                <strong>Payment Status:</strong> <span style="color: #16a34a; font-weight: 600;">Authorized / Paid</span>
-              </p>
-            </div>
-          </div>
-        </div>
+      <div style="padding: 28px;">
+        <!-- Two Column Order & Payment Summary -->
+        <table style="width: 100%; border-collapse: separate; border-spacing: 12px 0; margin: 0 -12px 24px -12px;">
+          <tr>
+            <td style="width: 50%; vertical-align: top; padding: 0;">
+              <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 16px;">
+                <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #71717a; margin-bottom: 8px;">
+                  📋 Order Information
+                </div>
+                <div style="font-size: 13.5px; line-height: 1.7; color: #27272a;">
+                  <div><span style="color: #71717a;">Order ID:</span> <strong>#${order.id}</strong></div>
+                  <div><span style="color: #71717a;">Status:</span> <span style="display: inline-block; background: #ecfdf5; color: #047857; font-weight: 700; padding: 1px 6px; border-radius: 4px; font-size: 11.5px;">${order.status || 'Confirmed'}</span></div>
+                  <div><span style="color: #71717a;">Order Date:</span> ${new Date(order.createdAt || Date.now()).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</div>
+                  <div><span style="color: #71717a;">Currency:</span> ${order.currency || 'GBP'} (${currencySymbol})</div>
+                </div>
+              </div>
+            </td>
+            <td style="width: 50%; vertical-align: top; padding: 0;">
+              <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 16px;">
+                <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #71717a; margin-bottom: 8px;">
+                  💳 Payment Details
+                </div>
+                <div style="font-size: 13.5px; line-height: 1.7; color: #27272a;">
+                  <div><span style="color: #71717a;">Gateway:</span> <strong style="color: #0369a1;">${paymentPlatformLabel}</strong></div>
+                  <div><span style="color: #71717a;">Payment Status:</span> <strong style="color: #059669;">Authorized &amp; Verified</strong></div>
+                  <div><span style="color: #71717a;">Billing Name:</span> ${order.customerName || 'Customer'}</div>
+                  <div><span style="color: #71717a;">Email:</span> ${order.email}</div>
+                </div>
+              </div>
+            </td>
+          </tr>
+        </table>
 
-        <!-- Customer & Shipping -->
-        <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px; margin-bottom: 24px;">
-          <h3 style="margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280;">Customer & Delivery Address</h3>
-          <p style="margin: 0; font-size: 14px; line-height: 1.5;">
-            <strong>Customer:</strong> ${order.customerName || 'Customer'}<br/>
-            <strong>Email:</strong> ${order.email}<br/>
-            ${shippingAddr.phone ? `<strong>Phone:</strong> ${shippingAddr.phone}<br/>` : ''}
-            <strong>Shipping Method:</strong> ${order.shippingMethod || 'Royal Mail Tracked'}<br/>
-            <strong>Delivery Address:</strong> ${formattedAddress}
-          </p>
+        <!-- Delivery Address Box -->
+        <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-left: 4px solid #d4af37; border-radius: 8px; padding: 18px; margin-bottom: 28px;">
+          <div style="font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #71717a; margin-bottom: 8px;">
+            📦 Delivery &amp; Customer Details
+          </div>
+          <div style="font-size: 14px; line-height: 1.6; color: #27272a;">
+            <div><strong>Recipient:</strong> ${order.customerName || 'Customer'}</div>
+            <div><strong>Destination Address:</strong> ${formattedAddress || 'Standard Delivery Address'}</div>
+            ${shippingAddr.phone ? `<div><strong>Phone:</strong> ${shippingAddr.phone}</div>` : ''}
+            <div><strong>Courier / Service:</strong> <span style="background: #f4f4f5; padding: 2px 6px; border-radius: 4px; font-weight: 600;">${order.shippingMethod || 'Royal Mail Tracked 48'}</span></div>
+          </div>
         </div>
 
         <!-- Line Items Table -->
-        <h3 style="margin: 0 0 12px; font-size: 15px; font-weight: 700; color: #111827;">Order Items</h3>
-        <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+        <div style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
+          <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #09090b; letter-spacing: -0.01em;">
+            Purchased Fragrance Items
+          </h3>
+          <span style="font-size: 12px; color: #71717a; font-weight: 600;">
+            ${Array.isArray(order.items) ? order.items.length : 1} Product(s)
+          </span>
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px; border: 1px solid #e4e4e7; border-radius: 8px; overflow: hidden;">
           <thead>
-            <tr style="background-color: #f3f4f6; text-align: left; font-size: 12px; color: #4b5563; text-transform: uppercase;">
-              <th style="padding: 8px;">Product</th>
-              <th style="padding: 8px; text-align: center;">Qty</th>
-              <th style="padding: 8px; text-align: right;">Price</th>
-              <th style="padding: 8px; text-align: right;">Total</th>
+            <tr style="background-color: #fafafa; border-bottom: 2px solid #e4e4e7; text-align: left; font-size: 11.5px; color: #71717a; text-transform: uppercase; letter-spacing: 0.5px;">
+              <th style="padding: 12px;">Fragrance Item</th>
+              <th style="padding: 12px; text-align: center;">Qty</th>
+              <th style="padding: 12px; text-align: right;">Unit Price</th>
+              <th style="padding: 12px; text-align: right;">Total</th>
             </tr>
           </thead>
           <tbody>
@@ -165,35 +237,39 @@ export async function sendOrderConfirmationEmail(order) {
           </tbody>
         </table>
 
-        <!-- Totals Breakdown -->
-        <div style="width: 250px; margin-left: auto; margin-bottom: 24px;">
-          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 14px; color: #4b5563;">
+        <!-- Totals Breakdown Card -->
+        <div style="max-width: 320px; margin-left: auto; background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 16px; margin-bottom: 28px;">
+          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 13.5px; color: #52525b;">
             <span>Subtotal:</span>
             <span>${currencySymbol}${Number(order.subtotal || 0).toFixed(2)}</span>
           </div>
-          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 14px; color: #4b5563;">
-            <span>Shipping:</span>
-            <span>${Number(order.shippingCost || 0) === 0 ? 'FREE' : `${currencySymbol}${Number(order.shippingCost).toFixed(2)}`}</span>
+          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 13.5px; color: #52525b;">
+            <span>UK Shipping:</span>
+            <span style="color: #047857; font-weight: 600;">
+              ${Number(order.shippingCost || 0) === 0 ? 'FREE (Tracked)' : `${currencySymbol}${Number(order.shippingCost).toFixed(2)}`}
+            </span>
           </div>
           ${Number(order.discount || 0) > 0
       ? `
-          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 14px; color: #16a34a;">
+          <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 13.5px; color: #047857;">
             <span>Discount (${order.couponCode || 'PROMO'}):</span>
             <span>-${currencySymbol}${Number(order.discount).toFixed(2)}</span>
           </div>`
       : ''
     }
-          <div style="display: flex; justify-content: space-between; padding: 8px 0; font-size: 16px; font-weight: 700; color: #111827; border-top: 2px solid #111827; margin-top: 4px;">
+          <div style="display: flex; justify-content: space-between; padding: 10px 0 2px 0; font-size: 16.5px; font-weight: 800; color: #09090b; border-top: 2px solid #d4af37; margin-top: 8px;">
             <span>Grand Total:</span>
-            <span>${totalFormatted}</span>
+            <span style="color: #b8860b;">${totalFormatted}</span>
           </div>
         </div>
 
-        <!-- Footer Notice -->
-        <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; font-size: 12px; color: #6b7280; text-align: center;">
-          <p style="margin: 0 0 4px;">This order notification was automatically dispatched to <strong>${notificationTarget}</strong>.</p>
-          <p style="margin: 0;">Perfume Zone UK • Premium Fragrance Hub London</p>
+        <!-- Help & Tracking Box -->
+        <div style="background: #fdfbf7; border: 1px solid #fef08a; border-radius: 8px; padding: 14px 18px; text-align: center; font-size: 13px; color: #713f12;">
+          Questions about this order? Reply directly to this email or contact us at <a href="mailto:support@perfumezone.uk" style="color: #854d0e; font-weight: 700;">support@perfumezone.uk</a>.
         </div>
+
+        <!-- Footer Notice -->
+        ${renderEmailFooter(notificationTarget, `Order notification copy dispatched to ${notificationTarget}.`)}
       </div>
     </div>
   </body>
@@ -208,7 +284,8 @@ export async function sendOrderConfirmationEmail(order) {
   const mailOptions = {
     from: `"Perfume Zone UK" <${senderEmail}>`,
     to: recipients.join(', '),
-    subject: `🛒 New Order #${order.id} Placed: ${totalFormatted} (${paymentPlatformLabel})`,
+    replyTo: 'support@perfumezone.uk',
+    subject: `🛒 New Order #${order.id} Confirmed: ${totalFormatted} (${paymentPlatformLabel})`,
     html: htmlContent
   };
 
@@ -218,22 +295,13 @@ export async function sendOrderConfirmationEmail(order) {
     console.log(`[Email] ✅ Order confirmation email successfully delivered to ${recipients.join(', ')} (Message ID: ${info.messageId})`);
     return { ok: true, messageId: info.messageId };
   } catch (err) {
-    // Graceful fallback when using dummy credentials or when network/auth is pending
     console.warn(`[Email] ⚠️ SMTP dispatch notice: ${err.message}`);
-    console.log(`[Email Simulation] ----------------------------------------------------`);
-    console.log(`[Email Simulation] Target Recipient: ${notificationTarget}`);
-    console.log(`[Email Simulation] Order ID:         #${order.id}`);
-    console.log(`[Email Simulation] Customer:         ${order.customerName} (${order.email})`);
-    console.log(`[Email Simulation] Total:            ${totalFormatted}`);
-    console.log(`[Email Simulation] Payment Platform: ${paymentPlatformLabel}`);
-    console.log(`[Email Simulation] Note: To send live emails, add your real Gmail App Password to SMTP_PASS in server/.env`);
-    console.log(`[Email Simulation] ----------------------------------------------------`);
     return { ok: false, error: err.message, simulated: true };
   }
 }
 
 /**
- * Send Contact Us Form inquiry notification to store owner (usman.nxg@gmail.com)
+ * Send Contact Us Form inquiry notification to store owner (support@perfumezone.uk)
  * with direct Reply-To header and auto-confirmation copy to customer.
  */
 export async function sendContactInquiryEmail(inquiry) {
@@ -242,8 +310,8 @@ export async function sendContactInquiryEmail(inquiry) {
     return { ok: false, error: 'Invalid contact inquiry' };
   }
 
-  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'usman.nxg@gmail.com';
-  const senderEmail = process.env.SMTP_USER || 'usman.nxg@gmail.com';
+  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'support@perfumezone.uk';
+  const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'support@perfumezone.uk';
   const dateFormatted = new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' });
 
   const htmlContent = `
@@ -251,51 +319,73 @@ export async function sendContactInquiryEmail(inquiry) {
   <html>
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>New Contact Inquiry: ${inquiry.subject || 'Customer Support'}</title>
   </head>
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
-    <div style="max-width: 620px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e5e7eb;">
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 32px 16px; color: #18181b; -webkit-font-smoothing: antialiased;">
+    <div style="max-width: 680px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04); border: 1px solid #e4e4e7;">
       
       <!-- Brand Header -->
-      <div style="background-color: #1a1a1a; padding: 22px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 22px; letter-spacing: 2px; font-weight: 700;">PERFUME ZONE</h1>
-        <p style="color: #c5a880; margin: 4px 0 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;">London • Fragrance Concierge &amp; Support</p>
+      ${renderEmailHeader('CUSTOMER CONCIERGE &amp; INQUIRY DISPATCH')}
+
+      <!-- Inquiry Banner -->
+      <div style="background: linear-gradient(180deg, #fdfbf7 0%, #faf5eb 100%); border-bottom: 1px solid #fef08a; padding: 22px 28px; text-align: center;">
+        <div style="display: inline-block; background: rgba(212, 175, 55, 0.15); color: #854d0e; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 8px; border: 1px solid rgba(212, 175, 55, 0.3);">
+          💬 Support Inquiry
+        </div>
+        <h2 style="margin: 0; font-size: 22px; font-weight: 800; color: #18181b; letter-spacing: -0.02em;">
+          New Message from ${inquiry.name}
+        </h2>
+        <p style="margin: 6px 0 0; font-size: 14.5px; color: #71717a;">
+          Topic: <strong style="color: #b8860b;">${inquiry.subject || 'General Inquiry'}</strong>
+        </p>
       </div>
 
-      <!-- Banner -->
-      <div style="background-color: #f0fdf4; border-bottom: 1px solid #bbf7d0; padding: 14px 20px; text-align: center;">
-        <span style="font-size: 16px; font-weight: 700; color: #166534;">💬 New Contact Form Inquiry Received</span>
-        <p style="margin: 3px 0 0; font-size: 13px; color: #15803d;">Subject: <strong>${inquiry.subject || 'General Inquiry'}</strong></p>
-      </div>
-
-      <div style="padding: 24px;">
-        <!-- Sender Information -->
-        <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px; margin-bottom: 20px;">
-          <h3 style="margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280;">Sender Information</h3>
-          <p style="margin: 0; font-size: 14px; line-height: 1.6;">
-            <strong>Full Name:</strong> ${inquiry.name}<br/>
-            <strong>Email:</strong> <a href="mailto:${inquiry.email}" style="color: #0369a1; text-decoration: none;">${inquiry.email}</a><br/>
-            <strong>Phone:</strong> ${inquiry.phone || '<span style="color: #9ca3af;">Not provided</span>'}<br/>
-            <strong>Date Received:</strong> ${dateFormatted}<br/>
-            <strong>Topic / Subject:</strong> <span style="display: inline-block; background-color: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 4px; font-weight: 600; font-size: 13px;">${inquiry.subject || 'General'}</span>
-          </p>
+      <div style="padding: 28px;">
+        <!-- Sender Information Card -->
+        <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 18px; margin-bottom: 24px;">
+          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #71717a; margin-bottom: 10px;">
+            👤 Customer Information
+          </div>
+          <table style="width: 100%; font-size: 14px; line-height: 1.7; color: #27272a;">
+            <tr>
+              <td style="width: 120px; color: #71717a;">Full Name:</td>
+              <td><strong>${inquiry.name}</strong></td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Email Address:</td>
+              <td><a href="mailto:${inquiry.email}" style="color: #0284c7; text-decoration: none; font-weight: 600;">${inquiry.email}</a></td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Telephone:</td>
+              <td>${inquiry.phone || '<span style="color: #a1a1aa;">Not provided</span>'}</td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Date &amp; Time:</td>
+              <td>${dateFormatted}</td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Category:</td>
+              <td><span style="display: inline-block; background-color: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 4px; font-weight: 600; font-size: 12px;">${inquiry.subject || 'General Inquiry'}</span></td>
+            </tr>
+          </table>
         </div>
 
-        <!-- Inquiry Message Box -->
-        <h3 style="margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; color: #374151;">Message Body</h3>
-        <div style="background-color: #faf8f5; border: 1px solid #d8c7a6; border-left: 4px solid #c5a880; border-radius: 4px; padding: 16px; margin-bottom: 24px; font-size: 14px; line-height: 1.6; color: #1f2937; white-space: pre-wrap;">
+        <!-- Message Body Card -->
+        <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #374151; margin-bottom: 8px;">
+          📝 Customer Message
+        </div>
+        <div style="background-color: #faf8f5; border: 1px solid #d8c7a6; border-left: 4px solid #d4af37; border-radius: 8px; padding: 20px; margin-bottom: 24px; font-size: 14.5px; line-height: 1.7; color: #18181b; white-space: pre-wrap;">
 ${inquiry.message}
         </div>
 
-        <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 12px 16px; font-size: 13px; color: #1e40af;">
-          💡 <strong>Direct Reply:</strong> Click "Reply" in your email client to send an immediate response directly to <strong>${inquiry.email}</strong>.
+        <!-- Quick Reply Callout -->
+        <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 14px 18px; font-size: 13.5px; color: #1e40af; line-height: 1.5;">
+          💡 <strong>Direct Reply:</strong> Click "Reply" in your email software to contact <strong>${inquiry.name}</strong> (${inquiry.email}) immediately.
         </div>
 
         <!-- Footer Notice -->
-        <div style="border-top: 1px solid #e5e7eb; margin-top: 24px; padding-top: 16px; font-size: 12px; color: #6b7280; text-align: center;">
-          <p style="margin: 0 0 4px;">Delivered to <strong>${notificationTarget}</strong> via Perfume Zone Live SMTP.</p>
-          <p style="margin: 0;">Perfume Zone UK • Unit 38 Marlands Shopping Centre, Civic Centre Road, Southampton, SO14 7SJ</p>
-        </div>
+        ${renderEmailFooter(notificationTarget, `Inquiry dispatched via Perfume Zone Live SMTP to ${notificationTarget}.`)}
       </div>
     </div>
   </body>
@@ -322,7 +412,7 @@ ${inquiry.message}
 }
 
 /**
- * Send Newsletter Subscription notification to store owner (usman.nxg@gmail.com)
+ * Send Newsletter Subscription notification to store owner (support@perfumezone.uk)
  * and welcome coupon code copy to the new subscriber.
  */
 export async function sendNewsletterSubscriptionEmail(subscriber) {
@@ -331,8 +421,8 @@ export async function sendNewsletterSubscriptionEmail(subscriber) {
     return { ok: false, error: 'Invalid subscriber data' };
   }
 
-  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'usman.nxg@gmail.com';
-  const senderEmail = process.env.SMTP_USER || 'usman.nxg@gmail.com';
+  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'support@perfumezone.uk';
+  const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'support@perfumezone.uk';
   const subscriberEmail = subscriber.email.trim().toLowerCase();
   const source = subscriber.source || 'footer';
   const dateFormatted = new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' });
@@ -343,37 +433,33 @@ export async function sendNewsletterSubscriptionEmail(subscriber) {
   <html>
   <head>
     <meta charset="utf-8">
-    <title>New Newsletter Subscriber</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>New Newsletter Subscriber — Perfume Zone UK</title>
   </head>
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e5e7eb;">
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 32px 16px; color: #18181b; -webkit-font-smoothing: antialiased;">
+    <div style="max-width: 680px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08); border: 1px solid #e4e4e7;">
       
-      <div style="background-color: #1a1a1a; padding: 20px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 22px; letter-spacing: 2px; font-weight: 700;">PERFUME ZONE</h1>
-        <p style="color: #c5a880; margin: 4px 0 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;">Newsletter &amp; Marketing Subscribers</p>
+      ${renderEmailHeader('VIP CIRCLE &amp; MARKETING SUBSCRIBERS')}
+
+      <div style="background: linear-gradient(180deg, #fdfbf7 0%, #faf5eb 100%); border-bottom: 1px solid #fef08a; padding: 22px 28px; text-align: center;">
+        <span style="font-size: 18px; font-weight: 800; color: #854d0e;">✨ New VIP Subscriber Joined</span>
       </div>
 
-      <div style="background-color: #f0fdf4; border-bottom: 1px solid #bbf7d0; padding: 14px 20px; text-align: center;">
-        <span style="font-size: 16px; font-weight: 700; color: #166534;">🎉 New Newsletter Subscriber</span>
-      </div>
-
-      <div style="padding: 24px;">
-        <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px; margin-bottom: 18px;">
+      <div style="padding: 28px;">
+        <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 18px; margin-bottom: 20px;">
           <p style="margin: 0; font-size: 15px; line-height: 1.8;">
-            <strong>Subscriber Email:</strong> <a href="mailto:${subscriberEmail}" style="color: #0369a1; font-weight: 600;">${subscriberEmail}</a><br/>
-            <strong>Subscription Source:</strong> <span style="display: inline-block; background-color: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 4px; font-weight: 600; font-size: 13px;">${source.toUpperCase()}</span><br/>
-            <strong>Joined At:</strong> ${dateFormatted}<br/>
-            <strong>Status:</strong> <span style="color: #16a34a; font-weight: 700;">Active / Subscribed</span>
+            <strong>Subscriber Email:</strong> <a href="mailto:${subscriberEmail}" style="color: #0284c7; font-weight: 700;">${subscriberEmail}</a><br/>
+            <strong>Subscription Source:</strong> <span style="display: inline-block; background-color: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 4px; font-weight: 600; font-size: 12px;">${source.toUpperCase()}</span><br/>
+            <strong>Joined Date:</strong> ${dateFormatted}<br/>
+            <strong>Subscription Status:</strong> <span style="color: #059669; font-weight: 700;">Active / Subscribed</span>
           </p>
         </div>
 
-        <p style="font-size: 13px; color: #4b5563; margin: 0 0 16px;">
-          This customer has opted into the Perfume Zone Circle and can now receive VIP promotional launches and private sale invitations.
+        <p style="font-size: 13.5px; color: #52525b; margin: 0 0 16px; line-height: 1.6;">
+          This customer has opted into the Perfume Zone Circle and can now receive VIP private promotional launches, limited edition attar drops, and exclusive seasonal sales.
         </p>
 
-        <div style="border-top: 1px solid #e5e7eb; padding-top: 14px; font-size: 12px; color: #6b7280; text-align: center;">
-          <p style="margin: 0;">Dispatched automatically to <strong>${notificationTarget}</strong>.</p>
-        </div>
+        ${renderEmailFooter(notificationTarget, `Delivered automatically to ${notificationTarget}.`)}
       </div>
     </div>
   </body>
@@ -386,39 +472,55 @@ export async function sendNewsletterSubscriptionEmail(subscriber) {
   <html>
   <head>
     <meta charset="utf-8">
-    <title>Welcome to the Perfume Zone Circle</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Welcome to the Perfume Zone Circle ✨</title>
   </head>
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e5e7eb;">
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 32px 16px; color: #18181b; -webkit-font-smoothing: antialiased;">
+    <div style="max-width: 680px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08); border: 1px solid #e4e4e7;">
       
-      <div style="background-color: #1a1a1a; padding: 24px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 24px; letter-spacing: 2px; font-weight: 700;">PERFUME ZONE</h1>
-        <p style="color: #c5a880; margin: 4px 0 0; font-size: 12px; letter-spacing: 1px; text-transform: uppercase;">London • Luxury Arabian Fragrances</p>
-      </div>
+      ${renderEmailHeader('LUXURY ARABIAN FRAGRANCES UK')}
 
-      <div style="padding: 28px 24px;">
-        <h2 style="font-size: 20px; color: #111827; margin: 0 0 12px;">Welcome to the Perfume Zone Circle ✨</h2>
-        <p style="font-size: 14px; line-height: 1.6; color: #4b5563; margin: 0 0 20px;">
-          Thank you for subscribing! As a valued member of our inner fragrance circle, you will enjoy priority access to new Arabian extrait arrivals, private artisan oud batches, and exclusive seasonal promotions.
+      <div style="padding: 36px 32px;">
+        <h2 style="font-size: 24px; color: #09090b; margin: 0 0 14px; font-weight: 800; letter-spacing: -0.02em; text-align: center;">
+          Welcome to the Perfume Zone Circle ✨
+        </h2>
+        <p style="font-size: 15px; line-height: 1.7; color: #52525b; margin: 0 0 24px; text-align: center;">
+          Thank you for joining our inner fragrance circle! As a valued VIP member, you will receive exclusive private access to newly arrived Dubai extraits, rare Cambodian oud drops, and member-only promotions.
         </p>
 
-        <!-- Promo Code Highlight Box -->
-        <div style="background-color: #faf8f5; border: 1.5px dashed #c5a880; border-radius: 8px; padding: 18px; text-align: center; margin-bottom: 24px;">
-          <span style="font-size: 12px; font-weight: 700; color: #92400e; letter-spacing: 1px; text-transform: uppercase;">Your Exclusive Welcome Gift</span>
-          <div style="font-size: 26px; font-weight: 800; color: #111827; letter-spacing: 2px; margin: 8px 0;">PERFUME10</div>
-          <p style="font-size: 13px; color: #6b7280; margin: 0;">Use code <strong>PERFUME10</strong> at checkout for <strong>10% off</strong> your first order + Free UK delivery over £50.</p>
+        <!-- Luxury Promo Voucher Box -->
+        <div style="background: linear-gradient(180deg, #fdfbf7 0%, #faf5eb 100%); border: 2px dashed #d4af37; border-radius: 10px; padding: 24px; text-align: center; margin-bottom: 28px;">
+          <span style="font-size: 11.5px; font-weight: 800; color: #854d0e; letter-spacing: 1.5px; text-transform: uppercase;">
+            YOUR EXCLUSIVE WELCOME GIFT
+          </span>
+          <div style="font-size: 32px; font-weight: 900; color: #18181b; letter-spacing: 3px; margin: 10px 0; font-family: monospace;">
+            PERFUME10
+          </div>
+          <p style="font-size: 14px; color: #713f12; margin: 0; line-height: 1.5;">
+            Enjoy <strong>10% OFF</strong> your first luxury fragrance purchase + <strong>Free UK Delivery</strong> on orders over £50.
+          </p>
         </div>
 
-        <div style="text-align: center; margin-bottom: 24px;">
-          <a href="https://perfumezone.uk/collections/all" style="display: inline-block; background-color: #111827; color: #ffffff; padding: 12px 28px; border-radius: 4px; font-weight: 600; text-decoration: none; font-size: 14px;">
+        <!-- VIP Member Perks List -->
+        <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 18px 24px; margin-bottom: 28px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #71717a; margin-bottom: 10px;">
+            Member Privileges Included:
+          </div>
+          <ul style="margin: 0; padding-left: 20px; font-size: 13.5px; color: #3f3f46; line-height: 1.8;">
+            <li>Priority access to limited edition perfume releases</li>
+            <li>Direct concierge recommendations for bespoke scents</li>
+            <li>Free tracked UK mainland shipping over £50</li>
+            <li>VIP invitations to seasonal private sales</li>
+          </ul>
+        </div>
+
+        <div style="text-align: center; margin-bottom: 28px;">
+          <a href="https://perfumezone.uk/collections/all" style="display: inline-block; background-color: #111114; color: #ffffff; padding: 14px 34px; border-radius: 6px; font-weight: 700; text-decoration: none; font-size: 14.5px; letter-spacing: 0.5px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);">
             Explore Fragrance Library →
           </a>
         </div>
 
-        <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; font-size: 12px; color: #9ca3af; text-align: center;">
-          <p style="margin: 0 0 4px;">Perfume Zone UK • Unit 38 Marlands Shopping Centre, Civic Centre Road, Southampton, SO14 7SJ</p>
-          <p style="margin: 0;">You received this email because you subscribed on perfumezone.uk.</p>
-        </div>
+        ${renderEmailFooter(notificationTarget, 'You received this invitation because you subscribed at perfumezone.uk.')}
       </div>
     </div>
   </body>
@@ -428,19 +530,21 @@ export async function sendNewsletterSubscriptionEmail(subscriber) {
   try {
     const transporter = getMailTransporter();
 
-    // Send admin notification
+    // 1. Send admin notification
     await transporter.sendMail({
       from: `"Perfume Zone VIP" <${senderEmail}>`,
       to: notificationTarget,
+      replyTo: subscriberEmail,
       subject: `📬 New Newsletter Subscriber: ${subscriberEmail}`,
       html: adminHtml
     });
 
-    // Send subscriber welcome email (non-blocking if customer email invalid)
+    // 2. Send subscriber welcome email
     transporter.sendMail({
       from: `"Perfume Zone UK" <${senderEmail}>`,
       to: subscriberEmail,
-      subject: `✨ Welcome to the Perfume Zone Circle (10% Off: PERFUME10)`,
+      replyTo: 'support@perfumezone.uk',
+      subject: `✨ Welcome to the Perfume Zone Circle (10% Off Code: PERFUME10)`,
       html: subscriberWelcomeHtml
     }).catch((err) => {
       console.warn(`[Email] Notice sending welcome email to subscriber: ${err.message}`);
@@ -455,7 +559,7 @@ export async function sendNewsletterSubscriptionEmail(subscriber) {
 }
 
 /**
- * Send Wholesale / B2B Trade Application notification to store owner (usman.nxg@gmail.com)
+ * Send Wholesale / B2B Trade Application notification to store owner (support@perfumezone.uk)
  * with direct Reply-To header and confirmation copy to applicant.
  */
 export async function sendWholesaleInquiryEmail(wholesale) {
@@ -464,8 +568,8 @@ export async function sendWholesaleInquiryEmail(wholesale) {
     return { ok: false, error: 'Invalid wholesale application data' };
   }
 
-  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'usman.nxg@gmail.com';
-  const senderEmail = process.env.SMTP_USER || 'usman.nxg@gmail.com';
+  const notificationTarget = process.env.NOTIFICATION_EMAIL || 'support@perfumezone.uk';
+  const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'support@perfumezone.uk';
   const applicantEmail = wholesale.email.trim().toLowerCase();
   const dateFormatted = new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' });
 
@@ -474,50 +578,73 @@ export async function sendWholesaleInquiryEmail(wholesale) {
   <html>
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>New B2B Wholesale Application: ${wholesale.businessName}</title>
   </head>
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
-    <div style="max-width: 640px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e5e7eb;">
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 32px 16px; color: #18181b; -webkit-font-smoothing: antialiased;">
+    <div style="max-width: 680px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08); border: 1px solid #e4e4e7;">
       
-      <div style="background-color: #1a1a1a; padding: 22px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 22px; letter-spacing: 2px; font-weight: 700;">PERFUME ZONE</h1>
-        <p style="color: #c5a880; margin: 4px 0 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;">B2B &amp; Trade Distribution UK</p>
+      ${renderEmailHeader('B2B &amp; TRADE DISTRIBUTION UK')}
+
+      <div style="background: linear-gradient(180deg, #fdfbf7 0%, #faf5eb 100%); border-bottom: 1px solid #fef08a; padding: 22px 28px; text-align: center;">
+        <span style="font-size: 18px; font-weight: 800; color: #854d0e;">💼 New Trade Account Application</span>
+        <p style="margin: 4px 0 0; font-size: 14.5px; color: #713f12;">Business: <strong>${wholesale.businessName}</strong></p>
       </div>
 
-      <div style="background-color: #fefce8; border-bottom: 1px solid #fef08a; padding: 14px 20px; text-align: center;">
-        <span style="font-size: 16px; font-weight: 700; color: #854d0e;">💼 New B2B Trade Application Received</span>
-        <p style="margin: 3px 0 0; font-size: 13px; color: #a16207;">Business: <strong>${wholesale.businessName}</strong></p>
-      </div>
-
-      <div style="padding: 24px;">
-        <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px; margin-bottom: 20px;">
-          <h3 style="margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280;">Business Credentials</h3>
-          <p style="margin: 0; font-size: 14px; line-height: 1.6;">
-            <strong>Company / Store Name:</strong> ${wholesale.businessName}<br/>
-            <strong>Contact Person:</strong> ${wholesale.contactName || '<span style="color: #9ca3af;">Not provided</span>'}<br/>
-            <strong>Business Email:</strong> <a href="mailto:${applicantEmail}" style="color: #0369a1; text-decoration: none;">${applicantEmail}</a><br/>
-            <strong>Telephone:</strong> ${wholesale.phone || '<span style="color: #9ca3af;">Not provided</span>'}<br/>
-            <strong>Website / Storefront:</strong> ${wholesale.website ? `<a href="${wholesale.website}" target="_blank" style="color: #0369a1;">${wholesale.website}</a>` : '<span style="color: #9ca3af;">Not provided</span>'}<br/>
-            <strong>Country / Region:</strong> ${wholesale.country || 'United Kingdom'}<br/>
-            <strong>Estimated Order Value:</strong> <span style="display: inline-block; background-color: #f0fdf4; color: #166534; font-weight: 700; padding: 2px 8px; border-radius: 4px;">${wholesale.estimatedOrderValue || 'Not specified'}</span><br/>
-            <strong>Application Date:</strong> ${dateFormatted}
-          </p>
+      <div style="padding: 28px;">
+        <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 18px; margin-bottom: 22px;">
+          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #71717a; margin-bottom: 10px;">
+            🏢 Business Credentials
+          </div>
+          <table style="width: 100%; font-size: 14px; line-height: 1.7; color: #27272a;">
+            <tr>
+              <td style="width: 160px; color: #71717a;">Company Name:</td>
+              <td><strong>${wholesale.businessName}</strong></td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Contact Person:</td>
+              <td>${wholesale.contactName || '<span style="color: #a1a1aa;">Not provided</span>'}</td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Business Email:</td>
+              <td><a href="mailto:${applicantEmail}" style="color: #0284c7; text-decoration: none; font-weight: 600;">${applicantEmail}</a></td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Telephone:</td>
+              <td>${wholesale.phone || '<span style="color: #a1a1aa;">Not provided</span>'}</td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Website:</td>
+              <td>${wholesale.website ? `<a href="${wholesale.website}" target="_blank" style="color: #0284c7;">${wholesale.website}</a>` : '<span style="color: #a1a1aa;">Not provided</span>'}</td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Country:</td>
+              <td>${wholesale.country || 'United Kingdom'}</td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Est. Order Value:</td>
+              <td><span style="background: #f0fdf4; color: #166534; font-weight: 700; padding: 2px 8px; border-radius: 4px;">${wholesale.estimatedOrderValue || 'Not specified'}</span></td>
+            </tr>
+            <tr>
+              <td style="color: #71717a;">Date Submitted:</td>
+              <td>${dateFormatted}</td>
+            </tr>
+          </table>
         </div>
 
         ${wholesale.message ? `
-        <h3 style="margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #374151;">Brands / Fragrance Families of Interest</h3>
-        <div style="background-color: #faf8f5; border: 1px solid #d8c7a6; border-left: 4px solid #c5a880; border-radius: 4px; padding: 14px; margin-bottom: 20px; font-size: 14px; line-height: 1.6; color: #1f2937; white-space: pre-wrap;">
+        <div style="font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; color: #374151; margin-bottom: 8px;">
+          Brands / Fragrances of Interest:
+        </div>
+        <div style="background-color: #faf8f5; border: 1px solid #d8c7a6; border-left: 4px solid #d4af37; border-radius: 8px; padding: 18px; margin-bottom: 22px; font-size: 14px; line-height: 1.6; color: #18181b; white-space: pre-wrap;">
 ${wholesale.message}
         </div>` : ''}
 
-        <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 12px 16px; font-size: 13px; color: #1e40af;">
-          💡 <strong>Direct Reply:</strong> Click "Reply" in your email client to contact <strong>${wholesale.businessName}</strong> (${applicantEmail}) directly.
+        <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 14px 18px; font-size: 13.5px; color: #1e40af; line-height: 1.5;">
+          💡 <strong>Direct Reply:</strong> Click "Reply" to contact <strong>${wholesale.businessName}</strong> (${applicantEmail}) directly.
         </div>
 
-        <div style="border-top: 1px solid #e5e7eb; margin-top: 24px; padding-top: 16px; font-size: 12px; color: #6b7280; text-align: center;">
-          <p style="margin: 0 0 4px;">Delivered to <strong>${notificationTarget}</strong> via Perfume Zone Live SMTP.</p>
-          <p style="margin: 0;">Perfume Zone UK • Central B2B Logistics London</p>
-        </div>
+        ${renderEmailFooter(notificationTarget, `Delivered to ${notificationTarget} via Perfume Zone Live SMTP.`)}
       </div>
     </div>
   </body>
@@ -530,35 +657,33 @@ ${wholesale.message}
   <html>
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Trade Application Received — Perfume Zone Wholesale UK</title>
   </head>
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 24px; color: #111827;">
-    <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border: 1px solid #e5e7eb;">
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f5; margin: 0; padding: 32px 16px; color: #18181b; -webkit-font-smoothing: antialiased;">
+    <div style="max-width: 680px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08); border: 1px solid #e4e4e7;">
       
-      <div style="background-color: #1a1a1a; padding: 22px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 22px; letter-spacing: 2px; font-weight: 700;">PERFUME ZONE</h1>
-        <p style="color: #c5a880; margin: 4px 0 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;">Wholesale &amp; Trade Distribution UK</p>
-      </div>
+      ${renderEmailHeader('B2B TRADE &amp; WHOLESALE DISTRIBUTION')}
 
-      <div style="padding: 24px;">
-        <h2 style="font-size: 18px; color: #111827; margin: 0 0 12px;">Trade Application Received</h2>
-        <p style="font-size: 14px; line-height: 1.6; color: #4b5563; margin: 0 0 16px;">
+      <div style="padding: 32px 28px;">
+        <h2 style="font-size: 22px; color: #09090b; margin: 0 0 14px; font-weight: 800;">
+          Trade Account Application Received
+        </h2>
+        <p style="font-size: 14.5px; line-height: 1.7; color: #52525b; margin: 0 0 16px;">
           Dear ${wholesale.contactName || wholesale.businessName},
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #4b5563; margin: 0 0 16px;">
+        <p style="font-size: 14.5px; line-height: 1.7; color: #52525b; margin: 0 0 16px;">
           Thank you for applying for a trade wholesale account with Perfume Zone UK. Our dedicated B2B trade account managers have received your credentials for <strong>${wholesale.businessName}</strong> and are currently reviewing your application.
         </p>
-        <p style="font-size: 14px; line-height: 1.6; color: #4b5563; margin: 0 0 20px;">
-          You will receive our comprehensive trade pricing sheet, minimum order guidelines, and brand catalog within 1–2 business days.
+        <p style="font-size: 14.5px; line-height: 1.7; color: #52525b; margin: 0 0 22px;">
+          You will receive our comprehensive wholesale catalog, brand tier pricing, and minimum order guidelines within 1–2 business days.
         </p>
 
-        <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 14px; font-size: 13px; color: #374151;">
-          <strong>Direct Trade Concierge:</strong> wholesale@perfumezone.uk | +44 (0) 20 7946 0991
+        <div style="background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 16px; font-size: 13.5px; color: #27272a;">
+          <strong>Direct Trade Concierge:</strong> <a href="mailto:support@perfumezone.uk" style="color: #b8860b; text-decoration: none;">support@perfumezone.uk</a> | Unit 38 Marlands Shopping Centre, Civic Centre Road, Southampton, SO14 7SJ
         </div>
 
-        <div style="border-top: 1px solid #e5e7eb; margin-top: 24px; padding-top: 14px; font-size: 12px; color: #9ca3af; text-align: center;">
-          <p style="margin: 0;">Perfume Zone UK • Central Logistics Hub London</p>
-        </div>
+        ${renderEmailFooter(notificationTarget, 'This confirmation was sent automatically to acknowledge your trade application.')}
       </div>
     </div>
   </body>
@@ -581,6 +706,7 @@ ${wholesale.message}
     transporter.sendMail({
       from: `"Perfume Zone Wholesale" <${senderEmail}>`,
       to: applicantEmail,
+      replyTo: 'support@perfumezone.uk',
       subject: `Trade Application Received — Perfume Zone Wholesale UK`,
       html: applicantHtml
     }).catch((err) => {

@@ -16,8 +16,7 @@ function getDateStamp() {
  */
 export function exportOrdersExcel(orders = []) {
   if (!orders || !orders.length) {
-    alert('No orders found to export.');
-    return;
+    return { ok: false, error: 'No orders found to export.' };
   }
 
   const rows = orders.map((ord, idx) => {
@@ -88,31 +87,51 @@ export function exportOrdersExcel(orders = []) {
 }
 
 /**
+ * Format fragrance note array or string into a readable spreadsheet cell
+ */
+function formatNotesCell(val) {
+  if (Array.isArray(val)) return val.map((v) => String(v || '').trim()).filter(Boolean).join(', ');
+  return String(val || '').trim();
+}
+
+/**
  * Export Products Catalog Inventory to Microsoft Excel (.xlsx)
  */
 export function exportProductsExcel(products = []) {
   if (!products || !products.length) {
-    alert('No products found to export.');
-    return;
+    return { ok: false, error: 'No products found to export.' };
   }
 
-  const rows = products.map((p, idx) => ({
-    '#': idx + 1,
-    'ID': p.id || '',
-    'Handle / Slug': p.handle || '',
-    'Title': p.title || '',
-    'Brand': p.brand || '',
-    'Price (£)': Number(p.price || 0).toFixed(2),
-    'Compare At Price (£)': p.compare_at_price ? Number(p.compare_at_price).toFixed(2) : '',
-    'Size / Volume': p.size || '100ml Eau De Parfum',
-    'Categories / Collections': p.collections || '',
-    'SKU': p.sku || '',
-    'Stock Qty': p.stock_quantity != null ? p.stock_quantity : (p.in_stock ? 15 : 0),
-    'Stock Status': (p.in_stock === 0 || p.in_stock === false) ? 'Out of Stock' : 'In Stock',
-    'Primary Image URL': p.image_url || '',
-    'Secondary Image URL': p.image_url_2 || '',
-    'Description': p.description || ''
-  }));
+  const rows = products.map((p, idx) => {
+    let notes = p.notes || {};
+    if (typeof notes === 'string') {
+      try {
+        notes = JSON.parse(notes);
+      } catch {
+        notes = {};
+      }
+    }
+    return {
+      '#': idx + 1,
+      'ID': p.id || '',
+      'Handle / Slug': p.handle || '',
+      'Title': p.title || '',
+      'Brand': p.brand || '',
+      'Price (£)': Number(p.price || 0).toFixed(2),
+      'Compare At Price (£)': p.compare_at_price ? Number(p.compare_at_price).toFixed(2) : '',
+      'Size / Volume': p.size || '100ml Eau De Parfum',
+      'Categories / Collections': p.collections || '',
+      'Top Notes': formatNotesCell(notes?.top),
+      'Heart Notes': formatNotesCell(notes?.middle ?? notes?.heart),
+      'Base Notes': formatNotesCell(notes?.base),
+      'SKU': p.sku || '',
+      'Stock Qty': p.stock_quantity != null ? p.stock_quantity : (p.in_stock ? 15 : 0),
+      'Stock Status': (p.in_stock === 0 || p.in_stock === false) ? 'Out of Stock' : 'In Stock',
+      'Primary Image URL': p.image_url || '',
+      'Secondary Image URL': p.image_url_2 || '',
+      'Description': p.description || ''
+    };
+  });
 
   const ws = XLSX.utils.json_to_sheet(rows);
 
@@ -126,6 +145,9 @@ export function exportProductsExcel(products = []) {
     { wch: 18 }, // Compare At
     { wch: 22 }, // Size
     { wch: 35 }, // Collections
+    { wch: 28 }, // Top Notes
+    { wch: 28 }, // Heart Notes
+    { wch: 28 }, // Base Notes
     { wch: 14 }, // SKU
     { wch: 12 }, // Stock Qty
     { wch: 14 }, // Stock Status
@@ -144,8 +166,7 @@ export function exportProductsExcel(products = []) {
  */
 export function exportSubscribersExcel(subscribers = []) {
   if (!subscribers || !subscribers.length) {
-    alert('No subscribers found to export.');
-    return;
+    return { ok: false, error: 'No subscribers found to export.' };
   }
 
   const rows = subscribers.map((sub, idx) => ({

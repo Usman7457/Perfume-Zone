@@ -1,16 +1,31 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { getBlogs } from '../api.js';
+import { getBlogs, fetchBlogsFromApi } from '../api.js';
+import { BlogGridSkeleton } from '../components/Skeletons.jsx';
 
 export default function Blog() {
-  const [articles, setArticles] = useState(() => getBlogs());
+  const [articles, setArticles] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [activeArticle, setActiveArticle] = useState(null);
 
   useEffect(() => {
+    let ignore = false;
+    setLoading(true);
+    fetchBlogsFromApi(true)
+      .then((data) => {
+        if (!ignore && Array.isArray(data)) {
+          setArticles(data.filter((b) => b.published !== false));
+        }
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+
     const sync = () => setArticles(getBlogs());
     window.addEventListener('pz:blogs-change', sync);
     window.addEventListener('storage', sync);
     return () => {
+      ignore = true;
       window.removeEventListener('pz:blogs-change', sync);
       window.removeEventListener('storage', sync);
     };
@@ -26,6 +41,9 @@ export default function Blog() {
         </p>
       </header>
 
+      {loading ? (
+        <BlogGridSkeleton count={4} />
+      ) : (
       <div className="blog-grid">
         {articles.map((article) => (
           <article key={article.id} className="blog-card">
@@ -56,6 +74,7 @@ export default function Blog() {
           </article>
         ))}
       </div>
+      )}
 
       {activeArticle && (
         <div

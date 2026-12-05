@@ -76,8 +76,8 @@ export default function Contact() {
               </li>
               <li>
                 <strong>Telephone (UK):</strong>{' '}
-                <a href={`tel:${(contactData.phone || '+442079460991').replace(/\s+/g, '')}`} className="link">
-                  {contactData.phone || '+44 (0) 20 7946 0991'}
+                <a href={`tel:${(contactData.phone || '+447897530518').replace(/\s+/g, '')}`} className="link">
+                  {contactData.phone || '+44 7897 530518'}
                 </a>
               </li>
             </ul>
