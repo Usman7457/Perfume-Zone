@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import pg from 'pg';
+import { neon } from '@neondatabase/serverless';
 import bcrypt from 'bcryptjs';
 import {
   sendOrderConfirmationEmail,
@@ -16,50 +17,18 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '.env') });
 
-const DATA_DIR = path.join(__dirname, 'data');
-const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
-const SUBSCRIBERS_FILE = path.join(DATA_DIR, 'subscribers.json');
-const CMS_FILE = path.join(DATA_DIR, 'cms.json');
-const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
-const WHOLESALE_FILE = path.join(DATA_DIR, 'wholesale.json');
-
-function readJsonFile(filePath, fallback = []) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : fallback;
-  } catch (err) {
-    console.warn(`Failed reading ${filePath}:`, err.message);
-    return fallback;
-  }
-}
-
-function readJsonObjectFile(filePath, fallback = {}) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : fallback;
-  } catch (err) {
-    console.warn(`Failed reading ${filePath}:`, err.message);
-    return fallback;
-  }
-}
-
-function writeJsonFile(filePath, data) {
-  try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
-  } catch (err) {
-    console.warn(`Failed writing ${filePath}:`, err.message);
-  }
-}
-
-const { Pool } = pg;
+const { Pool: PgPool } = pg;
 
 const useSsl = process.env.DB_SSL === 'true';
+const dbHost = process.env.DB_HOST || 'localhost';
+const dbPort = Number(process.env.DB_PORT || 5432);
+const dbUser = process.env.DB_USER || 'postgres';
+const dbPassword = process.env.DB_PASSWORD ?? 'postgres';
+const dbName = process.env.DB_NAME || 'perfumezone';
+const isNeon = Boolean(
+  dbHost.includes('neon.tech') ||
+  (process.env.DATABASE_URL && process.env.DATABASE_URL.includes('neon.tech'))
+);
 
 const DB_CONFIG = process.env.DATABASE_URL
   ? {
@@ -67,29 +36,62 @@ const DB_CONFIG = process.env.DATABASE_URL
     ssl: useSsl ? { rejectUnauthorized: false } : false,
     max: 10,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 2500
+    connectionTimeoutMillis: 15000
   }
   : {
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT || 5432),
-    user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD ?? 'postgres',
-    database: process.env.DB_NAME || 'perfumezone',
+    host: dbHost,
+    port: dbPort,
+    user: dbUser,
+    password: dbPassword,
+    database: dbName,
     ssl: useSsl ? { rejectUnauthorized: false } : false,
     max: 10,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 2500
+    connectionTimeoutMillis: 15000
   };
 
-const pool = new Pool(DB_CONFIG);
+function createNeonHttpPool(neonUrl) {
+  const sql = neon(neonUrl, { fullResults: true });
+  const runQuery = async (text, params = []) => {
+    const trimmed = String(text || '').trim();
+    const upper = trimmed.toUpperCase();
+    if (upper === 'BEGIN' || upper === 'COMMIT' || upper === 'ROLLBACK') {
+      return { rows: [], rowCount: 0 };
+    }
+    if (Array.isArray(params) && params.length > 0) {
+      return await sql.query(trimmed, params);
+    }
+    return await sql.query(trimmed);
+  };
+  return {
+    on: () => {},
+    query: runQuery,
+    connect: async () => ({
+      query: runQuery,
+      release: () => {}
+    })
+  };
+}
+
+let pool;
+if (isNeon) {
+  const neonUrl =
+    process.env.DATABASE_URL ||
+    `postgresql://${encodeURIComponent(dbUser)}:${encodeURIComponent(dbPassword)}@${dbHost}/${dbName}?sslmode=require`;
+  pool = createNeonHttpPool(neonUrl);
+} else {
+  pool = new PgPool(DB_CONFIG);
+}
+
+let isDbConnected = false;
+let pendingDbCheck = null;
+let lastDbError = null;
 
 pool.on('error', (err) => {
   console.warn('PostgreSQL pool error:', err.message);
+  lastDbError = err.message;
   isDbConnected = false;
 });
-
-let isDbConnected = false;
-let isCheckingDb = false;
 
 const slugify = (text) =>
   String(text || '')
@@ -196,8 +198,7 @@ function formatOrder(row, lineItems = null) {
       row.paymentPlatform ||
       (row.payment_method === 'googlepay' ? 'Google Pay (UK)' :
         row.payment_method === 'paypal' ? 'PayPal Express' :
-          row.payment_method === 'klarna' ? 'Klarna (Pay in 3)' :
-            row.payment_method === 'cod' ? 'Cash on Delivery' : 'Stripe / Card Payment'),
+          row.payment_method === 'klarna' ? 'Klarna (Pay in 3)' : 'Stripe / Card Payment'),
     currency: row.currency || 'GBP',
     orderNote: row.order_note || row.orderNote || null,
     trackingNumber: row.tracking_number || row.trackingNumber || '',
@@ -209,383 +210,52 @@ function formatOrder(row, lineItems = null) {
   };
 }
 
-// Fallback in-memory dataset for resilience when PostgreSQL is offline
-const FALLBACK_PRODUCTS = [
-  {
-    id: 1,
-    handle: 'oud-elixir-dubai-oud-intense',
-    title: 'Oud Elixir Dubai Oud Intense',
-    brand: 'Oud Elixir',
-    price: 65.0,
-    compare_at_price: 85.0,
-    image_url: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80',
-    description: 'An opulent, regal blend of pure Cambodian oud, smokey incense, dark Bulgarian rose, and warm amber.',
-    size: '100ml Extrait De Parfum',
-    collections: 'new-in|best-sellers|oud-elixir|oud-1|extrait-de-parfum|evening-fragrances|unisex',
-    in_stock: 1
-  },
-  {
-    id: 2,
-    handle: 'afnan-supremacy-in-heaven',
-    title: 'Afnan Supremacy In Heaven',
-    brand: 'Afnan',
-    price: 45.0,
-    compare_at_price: 55.0,
-    image_url: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
-    description: 'A crisp, exhilarating composition capturing the essence of fresh mountain air with citrus and green tea.',
-    size: '100ml Eau De Parfum',
-    collections: 'new-in|afnan|mens|everyday-fragrances|summer-fragrances',
-    in_stock: 1
-  },
-  {
-    id: 3,
-    handle: 'swiss-arabian-shaghaf-oud',
-    title: 'Swiss Arabian Shaghaf Oud',
-    brand: 'Swiss Arabian',
-    price: 39.5,
-    compare_at_price: 49.0,
-    image_url: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1616949755610-8c9bbc08f138?auto=format&fit=crop&w=800&q=80',
-    description: 'Sweet praline, velvety rose, and precious agarwood melting into golden vanilla and amber.',
-    size: '75ml Eau De Parfum',
-    collections: 'best-sellers|swiss-arabian|gourmand|oud-1|winter|unisex',
-    in_stock: 1
-  },
-  {
-    id: 4,
-    handle: 'lattafa-khamrah',
-    title: 'Lattafa Khamrah Luxury Edition',
-    brand: 'Lattafa',
-    price: 42.0,
-    compare_at_price: 52.0,
-    image_url: 'https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=800&q=80',
-    description: 'Warm spicy masterpiece with sweet dates, cinnamon, roasted tonka bean, and creamy vanilla.',
-    size: '100ml Eau De Parfum',
-    collections: 'new-in|best-sellers|lattafa|gourmand|amber|evening-fragrances|unisex',
-    in_stock: 1
-  },
-  {
-    id: 5,
-    handle: 'zimaya-sharaf-blend',
-    title: 'Zimaya Sharaf Blend',
-    brand: 'Zimaya',
-    price: 36.0,
-    compare_at_price: 45.0,
-    image_url: 'https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    description: 'Indulgent, seductive notes of dates, cognac aroma, and spiced vanilla.',
-    size: '100ml Extrait De Parfum',
-    collections: 'zimaya|gourmand|amber|autumn|winter|unisex|new-in',
-    in_stock: 1
-  },
-  {
-    id: 6,
-    handle: 'rayhaan-elixir-imperial',
-    title: 'Rayhaan Elixir Imperial',
-    brand: 'Rayhaan',
-    price: 38.0,
-    compare_at_price: 48.0,
-    image_url: 'https://images.unsplash.com/photo-1563178406-4cdc2923acbc?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
-    description: 'An assertive masculine statement with aromatic lavender, fresh mint, and dark woods.',
-    size: '100ml Eau De Parfum',
-    collections: 'rayhaan|mens|everyday-fragrances|woody|spring-collection',
-    in_stock: 1
-  },
-  {
-    id: 7,
-    handle: 'ajmal-amber-wood',
-    title: 'Ajmal Amber Wood Signature Collection',
-    brand: 'Ajmal',
-    price: 89.0,
-    compare_at_price: 110.0,
-    image_url: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
-    description: 'Crown jewel niche perfumery with white pepper, cardamom, cedarwood, and golden amber.',
-    size: '100ml Eau De Parfum',
-    collections: 'ajmal|amber|woody|evening-fragrances|unisex|best-sellers',
-    in_stock: 1
-  },
-  {
-    id: 8,
-    handle: 'rasasi-hawas-for-him',
-    title: 'Rasasi Hawas For Him',
-    brand: 'Rasasi',
-    price: 48.0,
-    compare_at_price: 58.0,
-    image_url: 'https://images.unsplash.com/photo-1616949755610-8c9bbc08f138?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?auto=format&fit=crop&w=800&q=80',
-    description: 'The celebrated aquatic powerhouse. Fresh apple, cinnamon, citrus bergamot with aquatic marine accords.',
-    size: '100ml Eau De Parfum',
-    collections: 'best-sellers|rasasi|mens|summer-fragrances|everyday-fragrances|fruity-1',
-    in_stock: 1
-  },
-  {
-    id: 9,
-    handle: 'blends-of-dubai-royal-bakhoor',
-    title: 'Blends of Dubai Royal Bakhoor Extrait',
-    brand: 'Blends of Dubai',
-    price: 72.0,
-    compare_at_price: 90.0,
-    image_url: 'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    description: 'Traditional Arabian majlis bakhoor. Frankincense, myrrh, smoky woods, and white amber.',
-    size: '100ml Extrait De Parfum',
-    collections: 'blends-of-dubai|extrait-de-parfum|oud-1|woody|evening-fragrances|unisex',
-    in_stock: 1
-  },
-  {
-    id: 10,
-    handle: 'viali-velvet-musk',
-    title: 'Viali Velvet Musk Oil',
-    brand: 'Viali',
-    price: 28.0,
-    compare_at_price: 35.0,
-    image_url: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1563178406-4cdc2923acbc?auto=format&fit=crop&w=800&q=80',
-    description: 'Pure concentrated perfume oil (Attar). Velvety white musk, powdery iris, and lily of the valley.',
-    size: '12ml Concentrated Perfume Oil',
-    collections: 'viali|perfume-oils|womens|unisex|spring-collection',
-    in_stock: 1
-  },
-  {
-    id: 11,
-    handle: 'gulf-orchid-rose-vanilla',
-    title: 'Gulf Orchid Rose Vanilla',
-    brand: 'Gulf Orchid',
-    price: 34.0,
-    compare_at_price: 42.0,
-    image_url: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
-    description: 'Delectable crystalline sugar roses and rich Madagascan vanilla bean.',
-    size: '100ml Eau De Parfum',
-    collections: 'gulf-orchid|womens|floral|gourmand|everyday-fragrances',
-    in_stock: 1
-  },
-  {
-    id: 12,
-    handle: 'essential-perfume-oud-rose',
-    title: 'Essential Perfume Oud & Damask Rose',
-    brand: 'Essential Perfume',
-    price: 52.0,
-    compare_at_price: 65.0,
-    image_url: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?auto=format&fit=crop&w=800&q=80',
-    description: 'Damascus rose petals infused with rich agarwood oil and warm amber.',
-    size: '100ml Eau De Parfum',
-    collections: 'essential-perfume|floral|oud-1|womens|evening-fragrances',
-    in_stock: 1
-  },
-  {
-    id: 13,
-    handle: 'oud-elixir-discovery-set',
-    title: 'Oud Elixir Royal Discovery Collection (5 x 10ml Extrait)',
-    brand: 'Oud Elixir',
-    price: 55.0,
-    compare_at_price: 75.0,
-    image_url: 'https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    description: 'A lavish presentation box containing five 10ml travel flacons of Oud Elixir’s most prestigious extraits.',
-    size: '5 x 10ml Luxury Discovery Set',
-    collections: 'fragrance-sets|oud-elixir|new-in|best-sellers|unisex|oud-1|extrait-de-parfum',
-    in_stock: 1
-  },
-  {
-    id: 14,
-    handle: 'afnan-supremacy-gift-set',
-    title: 'Afnan Supremacy Silver Luxury Gift Set',
-    brand: 'Afnan',
-    price: 58.0,
-    compare_at_price: 72.0,
-    image_url: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1563178406-4cdc2923acbc?auto=format&fit=crop&w=800&q=80',
-    description: 'Full-size 100ml Eau De Parfum and matching 150ml perfumed deodorant spray in an embossed collector box.',
-    size: '100ml EDP + 150ml Deodorant Set',
-    collections: 'fragrance-sets|afnan|mens|best-sellers|fruity-1|woody',
-    in_stock: 1
-  },
-  {
-    id: 15,
-    handle: 'lattafa-khamrah-deodorant',
-    title: 'Lattafa Khamrah Perfumed Deodorant Spray',
-    brand: 'Lattafa',
-    price: 14.0,
-    compare_at_price: 18.0,
-    image_url: 'https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=800&q=80',
-    description: 'Rich, warming perfumed all-over deodorant spray echoing the sweet dates, cinnamon, and vanilla notes of Khamrah.',
-    size: '200ml Luxury Deodorant Body Spray',
-    collections: 'deodorants|lattafa|gourmand|unisex|new-in',
-    in_stock: 1
-  },
-  {
-    id: 16,
-    handle: 'afnan-supremacy-deodorant',
-    title: 'Afnan Supremacy Silver Perfumed Deodorant Spray',
-    brand: 'Afnan',
-    price: 14.0,
-    compare_at_price: 18.0,
-    image_url: 'https://images.unsplash.com/photo-1563178406-4cdc2923acbc?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
-    description: 'Invigorating all-day perfumed body spray featuring crisp birch, pineapple, and smoky woods for lasting freshness.',
-    size: '200ml Luxury Deodorant Body Spray',
-    collections: 'deodorants|afnan|mens|summer-fragrances|fruity-1',
-    in_stock: 1
-  },
-  {
-    id: 17,
-    handle: 'blends-of-dubai-majlis-air-freshener',
-    title: 'Blends of Dubai Royal Majlis Air Freshener',
-    brand: 'Blends of Dubai',
-    price: 16.0,
-    compare_at_price: 22.0,
-    image_url: 'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    description: 'Transform your living space with the rich aromas of traditional Arabian bakhoor, frankincense, amber, and aged cedarwood.',
-    size: '300ml Luxury Room & Linen Spray',
-    collections: 'air-freshners|blends-of-dubai|oud-1|unisex',
-    in_stock: 1
-  },
-  {
-    id: 18,
-    handle: 'lattafa-raghba-air-freshener',
-    title: 'Lattafa Raghba Home & Linen Fragrance Mist',
-    brand: 'Lattafa',
-    price: 15.0,
-    compare_at_price: 20.0,
-    image_url: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?auto=format&fit=crop&w=800&q=80',
-    description: 'Enchanting room mist infused with sweet vanilla, caramel, sandalwood, and soft incense.',
-    size: '300ml Atmospheric Fragrance Mist',
-    collections: 'air-freshners|lattafa|gourmand|unisex',
-    in_stock: 1
-  },
-  {
-    id: 19,
-    handle: 'rue-broca-theoreme-pour-homme',
-    title: 'Rue Broca Théorème Pour Homme',
-    brand: 'Rue Broca',
-    price: 35.0,
-    compare_at_price: 45.0,
-    image_url: 'https://images.unsplash.com/photo-1523293182086-7651a899d37f?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1563178406-4cdc2923acbc?auto=format&fit=crop&w=800&q=80',
-    description: 'A sophisticated citrus-woody fragrance featuring sparkling grapefruit, spicy pink pepper, and rich ambroxan on a cedar base.',
-    size: '90ml Eau De Parfum',
-    collections: 'rue-broca|mens|everyday-fragrances|woody|summer-fragrances|fruity-1',
-    in_stock: 1
-  },
-  {
-    id: 20,
-    handle: 'ard-al-zaafaran-shams-al-emarat',
-    title: 'Ard Al Zaafaran Shams Al Emarat Khususi',
-    brand: 'Ard Al Zaafaran',
-    price: 32.0,
-    compare_at_price: 42.0,
-    image_url: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80',
-    description: 'An alluring oriental gourmand accord opening with crisp apple and mandarin, leading to warm vanilla, rose, and ambergris.',
-    size: '100ml Eau De Parfum',
-    collections: 'ard-al-zaafaran|fruity-1|amber|unisex|best-sellers|gourmand',
-    in_stock: 1
-  },
-  {
-    id: 21,
-    handle: 'ard-al-zaafaran-dirham-gold',
-    title: 'Ard Al Zaafaran Dirham Gold',
-    brand: 'Ard Al Zaafaran',
-    price: 29.0,
-    compare_at_price: 38.0,
-    image_url: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
-    description: 'Bright and opulent golden fragrance blending pineapple, bergamot, jasmine, and warm vanilla with sandalwood.',
-    size: '100ml Eau De Parfum',
-    collections: 'ard-al-zaafaran|fruity-1|floral|womens|everyday-fragrances|spring-collection',
-    in_stock: 1
-  },
-  {
-    id: 22,
-    handle: 'viali-santal-blanc-last-chance',
-    title: 'Viali Santal Blanc Rare Edition Flacon',
-    brand: 'Viali',
-    price: 39.0,
-    compare_at_price: 65.0,
-    image_url: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
-    description: 'Final quantities of Viali’s coveted Santal Blanc. Creamy Australian sandalwood, white cardamom, and velvety iris.',
-    size: '100ml Eau De Parfum',
-    collections: 'last-chance|viali|woody|unisex|winter|autumn',
-    in_stock: 1
-  },
-  {
-    id: 23,
-    handle: 'essential-perfume-rose-oud-travel',
-    title: 'Essential Perfume Rose & Oud Travel Atomiser Set',
-    brand: 'Essential Perfume',
-    price: 44.0,
-    compare_at_price: 58.0,
-    image_url: 'https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=800&q=80',
-    description: 'Three 15ml refillable travel atomisers housed in a leatherette pouch. High Extrait concentration of Damascus Rose & Oud.',
-    size: '3 x 15ml Extrait De Parfum Set',
-    collections: 'fragrance-sets|essential-perfume|last-chance|floral|womens|oud-1',
-    in_stock: 1
-  },
-  {
-    id: 24,
-    handle: 'swiss-arabian-casablanca',
-    title: 'Swiss Arabian Casablanca',
-    brand: 'Swiss Arabian',
-    price: 46.0,
-    compare_at_price: 58.0,
-    image_url: 'https://images.unsplash.com/photo-1616949755610-8c9bbc08f138?auto=format&fit=crop&w=800&q=80',
-    image_url_2: 'https://images.unsplash.com/photo-1588405748880-12d1d2a59f75?auto=format&fit=crop&w=800&q=80',
-    description: 'A breathtaking unisex gourmand with juicy ripe grapes, crisp apple, caramel, patchouli, and sensual white amber.',
-    size: '100ml Eau De Parfum',
-    collections: 'swiss-arabian|fruity-1|gourmand|unisex|autumn|best-sellers',
-    in_stock: 1
-  }
-];
+// Empty in-memory fallback; products are managed directly in PostgreSQL
+const FALLBACK_PRODUCTS = [];
 
-const inMemoryOrders = readJsonFile(ORDERS_FILE, []);
-const inMemoryUsers = readJsonFile(USERS_FILE, []);
-const inMemorySubscribers = readJsonFile(SUBSCRIBERS_FILE, []);
-
-function syncOrdersFile() {
-  writeJsonFile(ORDERS_FILE, inMemoryOrders);
-}
-function syncUsersFile() {
-  writeJsonFile(USERS_FILE, inMemoryUsers);
-}
-function syncSubscribersFile() {
-  writeJsonFile(SUBSCRIBERS_FILE, inMemorySubscribers);
-}
+const inMemoryOrders = [];
+const inMemoryUsers = [];
+const inMemorySubscribers = [];
+const inMemoryContacts = [];
+const inMemoryWholesale = [];
+const inMemoryCms = {};
 
 async function checkDbConnection() {
-  if (isCheckingDb) return isDbConnected;
-  isCheckingDb = true;
-  let client;
-  try {
-    client = await pool.connect();
-    await client.query('SELECT 1');
-    if (!isDbConnected) {
-      const target = process.env.DATABASE_URL ? 'DATABASE_URL' : `${DB_CONFIG.database}@${DB_CONFIG.host}:${DB_CONFIG.port}`;
-      console.log(`Connected to PostgreSQL database [${target}]`);
+  if (pendingDbCheck) return await pendingDbCheck;
+
+  pendingDbCheck = (async () => {
+    let client;
+    try {
+      client = await pool.connect();
+      await client.query('SELECT 1');
+      if (!isDbConnected) {
+        const target = process.env.DATABASE_URL ? 'DATABASE_URL' : `${dbName}@${dbHost}:${isNeon ? 443 : dbPort}`;
+        console.log(`Connected to PostgreSQL database [${target}] via ${isNeon ? 'Neon HTTPS Fetch (443)' : 'TCP'}`);
+      }
+      lastDbError = null;
+      isDbConnected = true;
+      return true;
+    } catch (err) {
+      lastDbError =
+        err?.message ||
+        err?.code ||
+        (Array.isArray(err?.errors) ? err.errors.map((e) => e?.message || String(e)).join('; ') : '') ||
+        String(err) ||
+        'Unknown database connection error';
+      if (isDbConnected) {
+        console.warn('PostgreSQL connection lost:', lastDbError);
+      } else {
+        console.warn('PostgreSQL connection check failed:', lastDbError);
+      }
+      isDbConnected = false;
+      return false;
+    } finally {
+      if (client) client.release();
+      pendingDbCheck = null;
     }
-    isDbConnected = true;
-    return true;
-  } catch (err) {
-    if (isDbConnected) {
-      console.warn('PostgreSQL connection lost:', err.message);
-    }
-    isDbConnected = false;
-    return false;
-  } finally {
-    if (client) client.release();
-    isCheckingDb = false;
-  }
+  })();
+
+  return await pendingDbCheck;
 }
 
 async function linkProductCollections(client, productId, collectionsInput) {
@@ -593,6 +263,8 @@ async function linkProductCollections(client, productId, collectionsInput) {
     .split(/[|,]/)
     .map((h) => slugify(h))
     .filter(Boolean);
+
+  await client.query('DELETE FROM product_collections WHERE product_id = $1', [productId]);
 
   for (const h of handles) {
     await client.query(
@@ -621,232 +293,62 @@ async function initDatabaseTables() {
   try {
     client = await pool.connect();
 
-    await client.query(`
-      CREATE OR REPLACE FUNCTION set_updated_at()
-      RETURNS TRIGGER AS $$
-      BEGIN
-        NEW.updated_at = NOW();
-        RETURN NEW;
-      END;
-      $$ LANGUAGE plpgsql;
-    `);
+    // If schema already exists (e.g. Neon neondb), skip multi-statement DDL blocks
+    const tblCheck = await client.query("SELECT to_regclass('public.products') AS tbl");
+    const schemaExists = Boolean(tblCheck.rows?.[0]?.tbl);
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS collections (
-        id          SERIAL PRIMARY KEY,
-        handle      VARCHAR(190) UNIQUE NOT NULL,
-        title       VARCHAR(255) NOT NULL,
-        description TEXT,
-        image_url   VARCHAR(500),
-        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_collections_handle ON collections(handle);
-    `);
+    if (!schemaExists) {
+      await client.query(`
+        CREATE OR REPLACE FUNCTION set_updated_at()
+        RETURNS TRIGGER AS $$
+        BEGIN
+          NEW.updated_at = NOW();
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+      `);
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS products (
-        id               SERIAL PRIMARY KEY,
-        handle           VARCHAR(190) UNIQUE NOT NULL,
-        title            VARCHAR(255) NOT NULL,
-        brand            VARCHAR(100),
-        price            NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
-        compare_at_price NUMERIC(10, 2) NULL CHECK (compare_at_price IS NULL OR compare_at_price >= 0),
-        image_url        VARCHAR(500),
-        image_url_2      VARCHAR(500),
-        description      TEXT,
-        size             VARCHAR(100) DEFAULT '100ml Eau De Parfum',
-        collections      TEXT,
-        notes            JSONB NOT NULL DEFAULT '{}'::jsonb,
-        in_stock         SMALLINT NOT NULL DEFAULT 1 CHECK (in_stock IN (0, 1)),
-        created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_products_handle ON products(handle);
-      CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand);
-      CREATE INDEX IF NOT EXISTS idx_products_price ON products(price);
-      CREATE INDEX IF NOT EXISTS idx_products_created_at ON products(created_at DESC);
-    `);
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS collections (
+          id          SERIAL PRIMARY KEY,
+          handle      VARCHAR(190) UNIQUE NOT NULL,
+          title       VARCHAR(255) NOT NULL,
+          description TEXT,
+          image_url   VARCHAR(500),
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await client.query('CREATE INDEX IF NOT EXISTS idx_collections_handle ON collections(handle)');
 
-    await client.query(`
-      DROP TRIGGER IF EXISTS trg_products_updated_at ON products;
-      CREATE TRIGGER trg_products_updated_at
-        BEFORE UPDATE ON products
-        FOR EACH ROW
-        EXECUTE FUNCTION set_updated_at();
-    `);
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS products (
+          id               SERIAL PRIMARY KEY,
+          handle           VARCHAR(190) UNIQUE NOT NULL,
+          title            VARCHAR(255) NOT NULL,
+          brand            VARCHAR(100),
+          price            NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+          compare_at_price NUMERIC(10, 2) NULL CHECK (compare_at_price IS NULL OR compare_at_price >= 0),
+          image_url        VARCHAR(500),
+          image_url_2      VARCHAR(500),
+          description      TEXT,
+          size             VARCHAR(100) DEFAULT '100ml Eau De Parfum',
+          collections      TEXT,
+          notes            JSONB NOT NULL DEFAULT '{}'::jsonb,
+          in_stock         SMALLINT NOT NULL DEFAULT 1 CHECK (in_stock IN (0, 1)),
+          created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+    }
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS product_collections (
-        product_id    INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-        collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-        PRIMARY KEY (product_id, collection_id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_pc_collection_id ON product_collections(collection_id);
-    `);
-
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id            SERIAL PRIMARY KEY,
-        email         VARCHAR(255) UNIQUE NOT NULL,
-        name          VARCHAR(150),
-        phone         VARCHAR(50),
-        address       VARCHAR(255),
-        apartment     VARCHAR(100),
-        city          VARCHAR(100),
-        postcode      VARCHAR(30),
-        country       VARCHAR(100) NOT NULL DEFAULT 'United Kingdom',
-        password_hash VARCHAR(255),
-        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
-    `);
-
-    await client.query(`
-      DROP TRIGGER IF EXISTS trg_users_updated_at ON users;
-      CREATE TRIGGER trg_users_updated_at
-        BEFORE UPDATE ON users
-        FOR EACH ROW
-        EXECUTE FUNCTION set_updated_at();
-    `);
-
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS orders (
-        id              VARCHAR(50) PRIMARY KEY,
-        user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        email           VARCHAR(255) NOT NULL,
-        customer_name   VARCHAR(150) NOT NULL,
-        phone           VARCHAR(50),
-        address         VARCHAR(255) NOT NULL,
-        apartment       VARCHAR(100),
-        city            VARCHAR(100) NOT NULL,
-        postcode        VARCHAR(30) NOT NULL,
-        country         VARCHAR(100) NOT NULL DEFAULT 'United Kingdom',
-        subtotal        NUMERIC(10, 2) NOT NULL CHECK (subtotal >= 0),
-        shipping_cost   NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (shipping_cost >= 0),
-        discount        NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (discount >= 0),
-        coupon_code     VARCHAR(50),
-        total           NUMERIC(10, 2) NOT NULL CHECK (total >= 0),
-        shipping_method VARCHAR(100) NOT NULL DEFAULT 'standard',
-        payment_method  VARCHAR(50) NOT NULL DEFAULT 'card',
-        payment_platform VARCHAR(100) NOT NULL DEFAULT 'Stripe / Card Payment',
-        currency        VARCHAR(10) NOT NULL DEFAULT 'GBP',
-        order_note      TEXT,
-        status          VARCHAR(50) NOT NULL DEFAULT 'Confirmed',
-        items           JSONB NOT NULL DEFAULT '[]'::jsonb,
-        created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_platform VARCHAR(100) DEFAULT 'Stripe / Card Payment';
-      ALTER TABLE orders ADD COLUMN IF NOT EXISTS currency VARCHAR(10) DEFAULT 'GBP';
-      CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(LOWER(email));
-      CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
-      CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
-      CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
-    `);
-
-    await client.query(`
-      DROP TRIGGER IF EXISTS trg_orders_updated_at ON orders;
-      CREATE TRIGGER trg_orders_updated_at
-        BEFORE UPDATE ON orders
-        FOR EACH ROW
-        EXECUTE FUNCTION set_updated_at();
-    `);
-
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS order_items (
-        id             SERIAL PRIMARY KEY,
-        order_id       VARCHAR(50) NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-        product_id     INTEGER REFERENCES products(id) ON DELETE SET NULL,
-        product_handle VARCHAR(190),
-        title          VARCHAR(255) NOT NULL,
-        brand          VARCHAR(100),
-        size           VARCHAR(100),
-        unit_price     NUMERIC(10, 2) NOT NULL CHECK (unit_price >= 0),
-        quantity       INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
-        line_total     NUMERIC(10, 2) NOT NULL CHECK (line_total >= 0),
-        image_url      VARCHAR(500)
-      );
-      CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
-      CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON order_items(product_id);
-    `);
-
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS subscribers (
-        id            SERIAL PRIMARY KEY,
-        email         VARCHAR(255) UNIQUE NOT NULL,
-        source        VARCHAR(50) NOT NULL DEFAULT 'footer',
-        status        VARCHAR(30) NOT NULL DEFAULT 'subscribed',
-        subscribed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_subscribers_email ON subscribers(LOWER(email));
-
-      CREATE TABLE IF NOT EXISTS contacts (
-        id          VARCHAR(60) PRIMARY KEY,
-        name        VARCHAR(255) NOT NULL,
-        email       VARCHAR(255) NOT NULL,
-        phone       VARCHAR(50),
-        subject     VARCHAR(255),
-        message     TEXT NOT NULL,
-        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(LOWER(email));
-
-      CREATE TABLE IF NOT EXISTS wholesale_applications (
-        id                    VARCHAR(60) PRIMARY KEY,
-        business_name         VARCHAR(255) NOT NULL,
-        contact_name          VARCHAR(255) NOT NULL,
-        email                 VARCHAR(255) NOT NULL,
-        phone                 VARCHAR(50) NOT NULL,
-        website               VARCHAR(255),
-        country               VARCHAR(100) DEFAULT 'United Kingdom',
-        estimated_order_value VARCHAR(100),
-        message               TEXT,
-        created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_wholesale_email ON wholesale_applications(LOWER(email));
-    `);
-
-    const countRes = await client.query('SELECT COUNT(*)::int AS product_count FROM products');
-    const productCount = countRes.rows[0]?.product_count || 0;
-
-    if (productCount === 0) {
-      console.log('PostgreSQL products table is empty. Seeding luxury collection...');
-      for (const p of FALLBACK_PRODUCTS) {
-        const ins = await client.query(
-          `INSERT INTO products (
-             handle, title, brand, price, compare_at_price,
-             image_url, image_url_2, description, size, collections, in_stock
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-           ON CONFLICT (handle) DO UPDATE SET
-             title = EXCLUDED.title,
-             brand = EXCLUDED.brand,
-             price = EXCLUDED.price,
-             compare_at_price = EXCLUDED.compare_at_price,
-             image_url = EXCLUDED.image_url,
-             image_url_2 = EXCLUDED.image_url_2,
-             description = EXCLUDED.description,
-             size = EXCLUDED.size,
-             collections = EXCLUDED.collections,
-             in_stock = EXCLUDED.in_stock
-           RETURNING id`,
-          [
-            p.handle,
-            p.title,
-            p.brand,
-            p.price,
-            p.compare_at_price || null,
-            p.image_url,
-            p.image_url_2 || null,
-            p.description,
-            p.size,
-            p.collections,
-            p.in_stock ?? 1
-          ]
-        );
-        await linkProductCollections(client, ins.rows[0].id, p.collections);
-      }
-      console.log('Seeded products and collections successfully.');
+    if (!schemaExists) {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS product_collections (
+          product_id    INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+          collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+          PRIMARY KEY (product_id, collection_id)
+        )
+      `);
     }
 
     console.log('PostgreSQL schema ready.');
@@ -868,6 +370,55 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+function resolveUploadImagesConfig() {
+  const localDistDir = path.resolve(__dirname, '../client/dist');
+  const localPublicDir = path.resolve(__dirname, '../client/public');
+  const localPublicImagesDir = fs.existsSync(localPublicDir)
+    ? path.join(localPublicDir, 'images')
+    : null;
+
+  let targetDir = null;
+  let publicUrlPrefix = '/images';
+
+  if (process.env.UPLOAD_IMAGES_DIR) {
+    targetDir = path.resolve(process.env.UPLOAD_IMAGES_DIR);
+  } else if (fs.existsSync(localDistDir)) {
+    targetDir = path.join(localDistDir, 'images');
+  } else if (
+    fs.existsSync(path.resolve(__dirname, '../.htaccess')) ||
+    fs.existsSync(path.resolve(__dirname, '../index.html'))
+  ) {
+    targetDir = path.resolve(__dirname, '../images');
+  } else if (fs.existsSync(path.resolve(__dirname, '../public_html'))) {
+    targetDir = path.resolve(__dirname, '../public_html/images');
+  } else if (fs.existsSync(path.resolve(__dirname, '../../public_html'))) {
+    targetDir = path.resolve(__dirname, '../../public_html/images');
+  } else {
+    const homeMatch = __dirname.match(/^(\/home\/[^/]+)\//);
+    const cpanelPublicHtml = homeMatch ? path.join(homeMatch[1], 'public_html') : null;
+    if (cpanelPublicHtml && fs.existsSync(cpanelPublicHtml)) {
+      targetDir = path.join(cpanelPublicHtml, 'images');
+    } else {
+      targetDir = path.join(__dirname, 'uploads', 'images');
+      publicUrlPrefix = '/api/images';
+    }
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  if (localPublicImagesDir && localPublicImagesDir !== targetDir) {
+    fs.mkdirSync(localPublicImagesDir, { recursive: true });
+  }
+
+  return { targetDir, localPublicImagesDir, publicUrlPrefix };
+}
+
+const UPLOAD_IMAGES_CFG = resolveUploadImagesConfig();
+app.use('/images', express.static(UPLOAD_IMAGES_CFG.targetDir, { maxAge: '7d' }));
+app.use('/api/images', express.static(UPLOAD_IMAGES_CFG.targetDir, { maxAge: '7d' }));
+if (UPLOAD_IMAGES_CFG.localPublicImagesDir) {
+  app.use('/images', express.static(UPLOAD_IMAGES_CFG.localPublicImagesDir, { maxAge: '7d' }));
+}
+
 const wrap = (fn) => (req, res) =>
   fn(req, res).catch((e) => {
     console.error(e);
@@ -883,6 +434,57 @@ const SORTS = {
   'title-descending': 'p.title DESC'
 };
 
+// POST /api/upload-image (Save uploaded device image into dist/images or public_html/images and return URL)
+app.post(
+  '/api/upload-image',
+  wrap(async (req, res) => {
+    const { dataUrl, fileName = '' } = req.body || {};
+    if (typeof dataUrl !== 'string') {
+      return res.status(400).json({ error: 'Image data is required' });
+    }
+
+    const match = dataUrl.match(/^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)$/i);
+    if (!match) {
+      return res.status(400).json({ error: 'Invalid image format. Allowed: PNG, JPG, WebP, GIF.' });
+    }
+
+    const rawExt = match[1].toLowerCase();
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+    const base64Clean = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(base64Clean, 'base64');
+
+    if (!buffer.length || buffer.length > 15 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Image file size must be between 1 byte and 15 MB.' });
+    }
+
+    const rawStem =
+      path
+        .basename(String(fileName || 'image'), path.extname(String(fileName || '')))
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'image';
+
+    const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const finalName = `${rawStem}-${uniqueSuffix}.${ext}`;
+
+    fs.mkdirSync(UPLOAD_IMAGES_CFG.targetDir, { recursive: true });
+    const destPath = path.join(UPLOAD_IMAGES_CFG.targetDir, finalName);
+    fs.writeFileSync(destPath, buffer);
+
+    if (
+      UPLOAD_IMAGES_CFG.localPublicImagesDir &&
+      UPLOAD_IMAGES_CFG.localPublicImagesDir !== UPLOAD_IMAGES_CFG.targetDir
+    ) {
+      fs.mkdirSync(UPLOAD_IMAGES_CFG.localPublicImagesDir, { recursive: true });
+      fs.writeFileSync(path.join(UPLOAD_IMAGES_CFG.localPublicImagesDir, finalName), buffer);
+    }
+
+    const url = `${UPLOAD_IMAGES_CFG.publicUrlPrefix}/${finalName}`;
+    return res.json({ ok: true, filename: finalName, url });
+  })
+);
+
 // Health & DB Status endpoint
 app.get('/api/health', async (req, res) => {
   if (!isDbConnected) {
@@ -892,19 +494,70 @@ app.get('/api/health', async (req, res) => {
     status: 'ok',
     db: isDbConnected ? 'connected' : 'disconnected',
     engine: 'postgresql',
+    transport: isNeon ? 'neon-http-fetch-443' : 'pg-tcp',
     mode: isDbConnected ? 'postgresql' : 'in-memory-fallback',
-    host: DB_CONFIG.host || 'url',
-    port: DB_CONFIG.port || 5432,
-    database: DB_CONFIG.database || 'configured'
+    host: dbHost || 'url',
+    port: isNeon ? 443 : dbPort,
+    database: dbName || 'configured',
+    ...(isDbConnected ? {} : { error: lastDbError })
   });
 });
+
+// GET /api/admin/dashboard-data (Single parallel bootstrap fetch for Admin Dashboard)
+app.get(
+  '/api/admin/dashboard-data',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const [productsRes, ordersRes, blogsRes, discountsRes, subscribersRes] = await Promise.all([
+          pool.query('SELECT * FROM products ORDER BY id DESC LIMIT 500'),
+          pool.query('SELECT * FROM orders ORDER BY created_at DESC LIMIT 200'),
+          pool.query('SELECT * FROM blogs ORDER BY created_at DESC'),
+          pool.query('SELECT * FROM category_discounts ORDER BY created_at DESC'),
+          pool.query('SELECT id, email, source, status, subscribed_at FROM subscribers ORDER BY subscribed_at DESC LIMIT 200')
+        ]);
+
+        const discounts = discountsRes.rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          categories: Array.isArray(r.categories) ? r.categories : ['all'],
+          category: Array.isArray(r.categories) ? r.categories.join(', ') : 'all',
+          type: r.type === 'flat' ? 'flat' : 'percent',
+          value: Number(r.value || 0),
+          active: r.active !== false,
+          createdAt: r.created_at
+        }));
+
+        return res.json({
+          products: productsRes.rows.map(formatProduct),
+          orders: ordersRes.rows.map((r) => formatOrder(r)),
+          blogs: blogsRes.rows,
+          discounts,
+          subscribers: subscribersRes.rows,
+          storage: 'postgresql'
+        });
+      } catch (err) {
+        console.warn('PostgreSQL dashboard bootstrap error:', err.message);
+      }
+    }
+
+    return res.json({
+      products: [...FALLBACK_PRODUCTS],
+      orders: inMemoryOrders.map((r) => formatOrder(r)),
+      blogs: [],
+      discounts: [],
+      subscribers: inMemorySubscribers,
+      storage: 'in-memory'
+    });
+  })
+);
 
 // GET /api/products
 app.get(
   '/api/products',
   wrap(async (req, res) => {
     const { collection, q, brand, sort = 'manual' } = req.query;
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 24, 1), 100);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 24, 1), 500);
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
 
     if (isDbConnected) {
@@ -913,17 +566,34 @@ app.get(
         const params = [];
 
         if (collection && collection !== 'all') {
-          params.push(collection.toLowerCase().trim());
+          const rawTarget = collection.toLowerCase().trim();
+          const aliasMap = {
+            'new-in': ['new-in', 'new-releases', 'new-release1'],
+            'new-releases': ['new-releases', 'new-in', 'new-release1'],
+            'new-release1': ['new-release1', 'new-releases', 'new-in'],
+            'mens': ['mens', 'for-him'],
+            'for-him': ['for-him', 'mens'],
+            'womens': ['womens', 'for-her'],
+            'for-her': ['for-her', 'womens'],
+            'unisex': ['unisex', 'unisex-perfume'],
+            'unisex-perfume': ['unisex-perfume', 'unisex'],
+            'sale': ['sale', 'last-chance'],
+            'last-chance': ['last-chance', 'sale']
+          };
+          const targets = aliasMap[rawTarget] || [rawTarget];
+          params.push(targets);
           const idx = params.length;
+          params.push(rawTarget);
+          const rawIdx = params.length;
           where.push(`(
             EXISTS (
               SELECT 1
               FROM product_collections pc
               JOIN collections c ON c.id = pc.collection_id
-              WHERE pc.product_id = p.id AND LOWER(c.handle) = $${idx}
+              WHERE pc.product_id = p.id AND LOWER(c.handle) = ANY($${idx}::text[])
             )
-            OR LOWER(REGEXP_REPLACE(COALESCE(p.brand, ''), '[^a-zA-Z0-9]+', '-', 'g')) = $${idx}
-            OR (($${idx} = 'sale' OR $${idx} = 'last-chance') AND p.compare_at_price IS NOT NULL AND p.compare_at_price > p.price)
+            OR LOWER(REGEXP_REPLACE(COALESCE(p.brand, ''), '[^a-zA-Z0-9]+', '-', 'g')) = $${rawIdx}
+            OR (($${rawIdx} = 'sale' OR $${rawIdx} = 'last-chance') AND p.compare_at_price IS NOT NULL AND p.compare_at_price > p.price)
           )`);
         }
 
@@ -939,19 +609,25 @@ app.get(
         }
 
         const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
-        const countResult = await pool.query(`SELECT COUNT(*)::int AS total FROM products p ${w}`, params);
-        const total = countResult.rows[0]?.total || 0;
-
         const orderBy = SORTS[sort] || SORTS.manual;
         const offset = (page - 1) * limit;
         const listParams = [...params, limit, offset];
         const rowsResult = await pool.query(
-          `SELECT p.* FROM products p ${w} ORDER BY ${orderBy} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+          `SELECT p.*, COUNT(*) OVER()::int AS _total_count FROM products p ${w} ORDER BY ${orderBy} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
           listParams
         );
 
+        let total = rowsResult.rows[0]?._total_count || 0;
+        if (page > 1 && rowsResult.rows.length === 0) {
+          const countResult = await pool.query(`SELECT COUNT(*)::int AS total FROM products p ${w}`, params);
+          total = countResult.rows[0]?.total || 0;
+        }
+
         return res.json({
-          products: rowsResult.rows.map(formatProduct),
+          products: rowsResult.rows.map((row) => {
+            const { _total_count, ...rest } = row;
+            return formatProduct(rest);
+          }),
           total,
           page,
           pages: Math.max(1, Math.ceil(total / limit))
@@ -1170,6 +846,97 @@ app.post(
   })
 );
 
+// POST /api/products (Admin single product create/update in PostgreSQL)
+app.post(
+  '/api/products',
+  wrap(async (req, res) => {
+    const r = req.body || {};
+    if (!r.title || !r.handle) {
+      return res.status(400).json({ error: 'Title and handle are required' });
+    }
+    const cleanHandle = slugify(r.handle) || r.handle;
+    const collectionsText = Array.isArray(r.collections)
+      ? r.collections.join('|')
+      : String(r.collections || 'new-in');
+    const notesObj = r.notes && typeof r.notes === 'object' ? r.notes : {};
+
+    if (isDbConnected) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const upsert = await client.query(
+          `INSERT INTO products (
+             handle, title, brand, sku, price, compare_at_price,
+             stock_quantity, in_stock, size, image_url, image_url_2, description, collections, notes, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, NOW())
+           ON CONFLICT (handle) DO UPDATE SET
+             title = EXCLUDED.title,
+             brand = EXCLUDED.brand,
+             sku = EXCLUDED.sku,
+             price = EXCLUDED.price,
+             compare_at_price = EXCLUDED.compare_at_price,
+             stock_quantity = EXCLUDED.stock_quantity,
+             in_stock = EXCLUDED.in_stock,
+             size = EXCLUDED.size,
+             image_url = EXCLUDED.image_url,
+             image_url_2 = EXCLUDED.image_url_2,
+             description = EXCLUDED.description,
+             collections = EXCLUDED.collections,
+             notes = EXCLUDED.notes,
+             updated_at = NOW()
+           RETURNING *`,
+          [
+            cleanHandle,
+            r.title,
+            r.brand || 'Perfume Zone',
+            r.sku || null,
+            Number(r.price || 0),
+            r.compare_at_price ? Number(r.compare_at_price) : null,
+            r.stock_quantity != null ? Number(r.stock_quantity) : 15,
+            r.in_stock === 0 || r.in_stock === false ? 0 : 1,
+            r.size || '100ml Eau De Parfum',
+            r.image_url || '',
+            r.image_url_2 || '',
+            r.description || '',
+            collectionsText,
+            JSON.stringify(notesObj)
+          ]
+        );
+
+        if (upsert.rows[0]) {
+          await linkProductCollections(client, upsert.rows[0].id, collectionsText);
+        }
+        await client.query('COMMIT');
+        return res.json({ ok: true, product: upsert.rows[0], storage: 'postgresql' });
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => { });
+        console.warn('PostgreSQL product upsert error:', err.message);
+      } finally {
+        client.release();
+      }
+    }
+
+    res.json({ ok: true, product: r, storage: 'local' });
+  })
+);
+
+// DELETE /api/products/:handle (Admin delete product from PostgreSQL)
+app.delete(
+  '/api/products/:handle',
+  wrap(async (req, res) => {
+    const handle = req.params.handle;
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM products WHERE handle = $1', [handle]);
+        return res.json({ ok: true, deleted: handle, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL product delete error:', err.message);
+      }
+    }
+    res.json({ ok: true, deleted: handle, storage: 'local' });
+  })
+);
+
 // POST /api/orders
 app.post(
   '/api/orders',
@@ -1245,8 +1012,7 @@ app.post(
         paymentPlatform ||
         (paymentMethod === 'googlepay' ? 'Google Pay (UK)' :
           paymentMethod === 'paypal' ? 'PayPal Express' :
-            paymentMethod === 'klarna' ? 'Klarna (Pay in 3)' :
-              paymentMethod === 'cod' ? 'Cash on Delivery' : 'Stripe / Card Payment'),
+            paymentMethod === 'klarna' ? 'Klarna (Pay in 3)' : 'Stripe / Card Payment'),
       currency: currency || 'GBP',
       orderNote: orderNote || null,
       trackingNumber: trackingNumber || '',
@@ -1256,11 +1022,10 @@ app.post(
       createdAt: new Date().toISOString()
     };
 
-    // Always persist order to server/data/orders.json
+    // Memory fallback update
     const existingIdx = inMemoryOrders.findIndex((o) => o.id === id);
     if (existingIdx >= 0) inMemoryOrders[existingIdx] = normalizedOrder;
     else inMemoryOrders.unshift(normalizedOrder);
-    syncOrdersFile();
 
     if (newsletter && !inMemorySubscribers.some((s) => s.email === cleanEmail)) {
       inMemorySubscribers.push({
@@ -1269,7 +1034,6 @@ app.post(
         status: 'subscribed',
         subscribed_at: new Date().toISOString()
       });
-      syncSubscribersFile();
     }
 
     if (isDbConnected) {
@@ -1459,12 +1223,37 @@ app.get(
   })
 );
 
-// PATCH /api/orders/:id (Update status, trackingNumber, courier, adminNote)
+// PATCH /api/orders/:id (Update status, trackingNumber, courier, adminNote in PostgreSQL)
 app.patch(
   '/api/orders/:id',
   wrap(async (req, res) => {
     const orderId = String(req.params.id || '').trim();
     const { status, trackingNumber, courier, adminNote } = req.body || {};
+
+    if (isDbConnected) {
+      try {
+        const updateRes = await pool.query(
+          `UPDATE orders SET
+             status = COALESCE($2, status),
+             tracking_number = COALESCE($3, tracking_number),
+             courier = COALESCE($4, courier),
+             admin_note = COALESCE($5, admin_note),
+             updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [orderId, status ?? null, trackingNumber ?? null, courier ?? null, adminNote ?? null]
+        );
+        if (updateRes.rows[0]) {
+          const itemsRes = await pool.query(
+            'SELECT product_id, product_handle, title, brand, size, unit_price, quantity, image_url FROM order_items WHERE order_id = $1 ORDER BY id ASC',
+            [orderId]
+          );
+          return res.json({ ok: true, order: formatOrder(updateRes.rows[0], itemsRes.rows), storage: 'postgresql' });
+        }
+      } catch (err) {
+        console.warn('PostgreSQL order update failed:', err.message);
+      }
+    }
 
     const idx = inMemoryOrders.findIndex(
       (o) => String(o.id || '').toUpperCase() === orderId.toUpperCase()
@@ -1478,53 +1267,87 @@ app.patch(
         ...(adminNote !== undefined ? { adminNote } : {}),
         updatedAt: new Date().toISOString()
       };
-      syncOrdersFile();
+      return res.json({ ok: true, order: formatOrder(inMemoryOrders[idx]), storage: 'in-memory' });
     }
 
-    if (isDbConnected) {
-      try {
-        await pool.query(
-          `UPDATE orders SET
-             status = COALESCE($2, status)
-           WHERE id = $1`,
-          [orderId, status ?? null]
-        );
-      } catch (err) {
-        console.warn('PostgreSQL order update failed:', err.message);
-      }
-    }
-
-    if (idx >= 0) {
-      return res.json({ ok: true, order: formatOrder(inMemoryOrders[idx]) });
-    }
     res.status(404).json({ error: 'Order not found' });
   })
 );
 
-// DELETE /api/orders/:id
+// DELETE /api/orders/:id (Delete from PostgreSQL order_items and orders)
 app.delete(
   '/api/orders/:id',
   wrap(async (req, res) => {
     const orderId = String(req.params.id || '').trim();
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM order_items WHERE order_id = $1', [orderId]);
+        await pool.query('DELETE FROM orders WHERE id = $1', [orderId]);
+        return res.json({ ok: true, deleted: orderId, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL order delete error:', err.message);
+      }
+    }
+
     const idx = inMemoryOrders.findIndex(
       (o) => String(o.id || '').toUpperCase() === orderId.toUpperCase()
     );
     if (idx >= 0) {
       inMemoryOrders.splice(idx, 1);
-      syncOrdersFile();
+    }
+
+    res.json({ ok: true, deleted: orderId, storage: 'in-memory' });
+  })
+);
+
+// POST /api/auth/login (Verify user against PostgreSQL database using bcrypt)
+app.post(
+  '/api/auth/login',
+  wrap(async (req, res) => {
+    const { email, password } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const pass = String(password || '');
+
+    if (!cleanEmail || !pass) {
+      return res.status(400).json({ error: 'Please enter both your email address and password.' });
     }
 
     if (isDbConnected) {
       try {
-        await pool.query('DELETE FROM orders WHERE id = $1', [orderId]);
-      } catch { }
+        const userRes = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
+        const dbUser = userRes.rows[0];
+        if (dbUser) {
+          let valid = false;
+          if (dbUser.password_hash) {
+            valid = bcrypt.compareSync(pass, dbUser.password_hash);
+          }
+          if (!valid && dbUser.password && dbUser.password === pass) {
+            valid = true;
+          }
+          if (valid) {
+            const { password_hash, ...safeUser } = dbUser;
+            return res.json({ ok: true, user: safeUser, storage: 'postgresql' });
+          }
+        }
+      } catch (err) {
+        console.warn('PostgreSQL login error:', err.message);
+      }
     }
 
-    res.json({ ok: true });
+    // Fallback to inMemoryUsers
+    const found = inMemoryUsers.find(
+      (u) => String(u.email || '').toLowerCase() === cleanEmail && u.password === pass
+    );
+    if (found) {
+      const { password, ...safeUser } = found;
+      return res.json({ ok: true, user: safeUser, storage: 'file-json' });
+    }
+
+    return res.status(401).json({ error: 'Invalid email address or password. Please check your credentials.' });
   })
 );
 
-// GET /api/users (Read registered & seeded users from PostgreSQL & fallback server/data/users.json)
+// GET /api/users (Read users from PostgreSQL)
 app.get(
   '/api/users',
   wrap(async (req, res) => {
@@ -1533,18 +1356,16 @@ app.get(
         const usersRes = await pool.query(
           'SELECT id, email, name, role, phone, address, apartment, city, postcode, country, created_at FROM users ORDER BY id ASC'
         );
-        if (usersRes.rows && usersRes.rows.length) {
-          return res.json({ users: usersRes.rows, storage: 'postgresql' });
-        }
+        return res.json({ users: usersRes.rows, storage: 'postgresql' });
       } catch (err) {
         console.warn('PostgreSQL users query notice:', err.message);
       }
     }
-    res.json({ users: inMemoryUsers, storage: 'file-json' });
+    res.json({ users: inMemoryUsers, storage: 'in-memory' });
   })
 );
 
-// POST /api/users (Register or update user in server/data/users.json & PostgreSQL)
+// POST /api/users (Register or update user in PostgreSQL)
 app.post(
   '/api/users',
   wrap(async (req, res) => {
@@ -1552,15 +1373,6 @@ app.post(
     const cleanEmail = String(incoming.email || '').trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Valid email is required' });
-    }
-
-    const existingIdx = inMemoryUsers.findIndex(
-      (u) => String(u.email || '').toLowerCase() === cleanEmail
-    );
-
-    // Enforce 1 account per email for registrations
-    if (incoming.isRegistration && existingIdx >= 0) {
-      return res.status(400).json({ error: 'An account with this email address already exists. Please log in instead.' });
     }
 
     if (incoming.isRegistration && isDbConnected) {
@@ -1572,6 +1384,50 @@ app.post(
       } catch (err) {
         console.warn('PostgreSQL user check notice:', err.message);
       }
+    }
+
+    if (isDbConnected) {
+      try {
+        const passwordHash = incoming.password ? bcrypt.hashSync(incoming.password, 10) : null;
+        const upsertRes = await pool.query(
+          `INSERT INTO users (email, password_hash, name, role, phone, address, apartment, city, postcode, country)
+           VALUES ($1, COALESCE($2, (SELECT password_hash FROM users WHERE LOWER(email) = LOWER($1)), 'temporary_hash'), $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (email) DO UPDATE SET
+             name = COALESCE(NULLIF(EXCLUDED.name, ''), users.name),
+             role = COALESCE(NULLIF(EXCLUDED.role, ''), users.role),
+             phone = COALESCE(NULLIF(EXCLUDED.phone, ''), users.phone),
+             address = COALESCE(NULLIF(EXCLUDED.address, ''), users.address),
+             apartment = COALESCE(NULLIF(EXCLUDED.apartment, ''), users.apartment),
+             city = COALESCE(NULLIF(EXCLUDED.city, ''), users.city),
+             postcode = COALESCE(NULLIF(EXCLUDED.postcode, ''), users.postcode),
+             country = COALESCE(NULLIF(EXCLUDED.country, ''), users.country),
+             password_hash = CASE WHEN $2 IS NOT NULL THEN $2 ELSE users.password_hash END,
+             updated_at = NOW()
+           RETURNING id, email, name, role, phone, address, apartment, city, postcode, country, created_at`,
+          [
+            cleanEmail,
+            passwordHash,
+            incoming.name || 'Customer',
+            incoming.role || 'customer',
+            incoming.phone || null,
+            incoming.address || null,
+            incoming.apartment || null,
+            incoming.city || null,
+            incoming.postcode || null,
+            incoming.country || 'United Kingdom'
+          ]
+        );
+        return res.status(201).json({ ok: true, user: upsertRes.rows[0], storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL user upsert failed:', err.message);
+      }
+    }
+
+    const existingIdx = inMemoryUsers.findIndex(
+      (u) => String(u.email || '').toLowerCase() === cleanEmail
+    );
+    if (incoming.isRegistration && existingIdx >= 0) {
+      return res.status(400).json({ error: 'An account with this email address already exists. Please log in instead.' });
     }
     const mergedUser =
       existingIdx >= 0
@@ -1593,65 +1449,34 @@ app.post(
           city: incoming.city || '',
           postcode: incoming.postcode || '',
           country: incoming.country || 'United Kingdom',
-          joinedDate:
-            incoming.joinedDate ||
-            new Date().toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
+          joinedDate: incoming.joinedDate || new Date().toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
         };
 
     if (existingIdx >= 0) inMemoryUsers[existingIdx] = mergedUser;
     else inMemoryUsers.push(mergedUser);
-    syncUsersFile();
 
-    if (isDbConnected) {
-      try {
-        const passwordHash = mergedUser.password ? bcrypt.hashSync(mergedUser.password, 10) : null;
-        await pool.query(
-          `INSERT INTO users (email, password_hash, name, role, phone, address, apartment, city, postcode, country)
-           VALUES ($1, COALESCE($2, (SELECT password_hash FROM users WHERE email = $1), 'temporary_hash'), $3, $4, $5, $6, $7, $8, $9, $10)
-           ON CONFLICT (email) DO UPDATE SET
-             name = COALESCE(NULLIF(EXCLUDED.name, ''), users.name),
-             role = COALESCE(NULLIF(EXCLUDED.role, ''), users.role),
-             phone = COALESCE(NULLIF(EXCLUDED.phone, ''), users.phone),
-             address = COALESCE(NULLIF(EXCLUDED.address, ''), users.address),
-             apartment = COALESCE(NULLIF(EXCLUDED.apartment, ''), users.apartment),
-             city = COALESCE(NULLIF(EXCLUDED.city, ''), users.city),
-             postcode = COALESCE(NULLIF(EXCLUDED.postcode, ''), users.postcode),
-             country = COALESCE(NULLIF(EXCLUDED.country, ''), users.country),
-             password_hash = CASE WHEN $2 IS NOT NULL THEN $2 ELSE users.password_hash END,
-             updated_at = NOW()`,
-          [
-            mergedUser.email,
-            passwordHash,
-            mergedUser.name || 'Customer',
-            mergedUser.role || 'customer',
-            mergedUser.phone || null,
-            mergedUser.address || null,
-            mergedUser.apartment || null,
-            mergedUser.city || null,
-            mergedUser.postcode || null,
-            mergedUser.country || 'United Kingdom'
-          ]
-        );
-      } catch (err) {
-        console.warn('PostgreSQL user upsert failed:', err.message);
-      }
-    }
-
-    res.status(201).json({ ok: true, user: mergedUser, storage: 'file-json' });
+    res.status(201).json({ ok: true, user: mergedUser, storage: 'in-memory' });
   })
 );
 
-// DELETE /api/users/:email
+// DELETE /api/users/:email (Delete from PostgreSQL users table)
 app.delete(
   '/api/users/:email',
   wrap(async (req, res) => {
     const cleanEmail = decodeURIComponent(req.params.email || '').trim().toLowerCase();
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM users WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
+        return res.json({ ok: true, deleted: cleanEmail, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL user delete notice:', err.message);
+      }
+    }
     const idx = inMemoryUsers.findIndex((u) => (u.email || '').toLowerCase() === cleanEmail);
     if (idx >= 0) {
       inMemoryUsers.splice(idx, 1);
-      syncUsersFile();
     }
-    res.json({ ok: true });
+    res.json({ ok: true, deleted: cleanEmail, storage: 'in-memory' });
   })
 );
 
@@ -1709,20 +1534,6 @@ app.post(
       }
     }
 
-    inMemorySubscribers.push({
-      email,
-      source,
-      status: 'subscribed',
-      subscribed_at: new Date().toISOString()
-    });
-    syncSubscribersFile();
-
-    // Dispatch newsletter subscription email notification to store owner (support@perfumezone.uk)
-    // and welcome voucher copy to new subscriber
-    sendNewsletterSubscriptionEmail({ email, source }).catch((err) => {
-      console.warn('[Newsletter Email Error]', err.message);
-    });
-
     if (isDbConnected) {
       try {
         const subRes = await pool.query(
@@ -1734,13 +1545,68 @@ app.post(
            RETURNING id, email, source, status, subscribed_at`,
           [email, source]
         );
+        sendNewsletterSubscriptionEmail({ email, source }).catch((err) => {
+          console.warn('[Newsletter Email Error]', err.message);
+        });
         return res.json({ ok: true, subscriber: subRes.rows[0], storage: 'postgresql' });
       } catch (err) {
         console.warn('PostgreSQL newsletter insert failed:', err.message);
       }
     }
 
-    res.json({ ok: true, storage: 'file-json' });
+    inMemorySubscribers.push({
+      email,
+      source,
+      status: 'subscribed',
+      subscribed_at: new Date().toISOString()
+    });
+
+    sendNewsletterSubscriptionEmail({ email, source }).catch((err) => {
+      console.warn('[Newsletter Email Error]', err.message);
+    });
+
+    res.json({ ok: true, storage: 'in-memory' });
+  })
+);
+
+// DELETE /api/newsletter/:email (Delete subscriber from PostgreSQL)
+app.delete(
+  '/api/newsletter/:email',
+  wrap(async (req, res) => {
+    const cleanEmail = decodeURIComponent(req.params.email || '').trim().toLowerCase();
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM subscribers WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
+        return res.json({ ok: true, deleted: cleanEmail, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL subscriber delete notice:', err.message);
+      }
+    }
+    const idx = inMemorySubscribers.findIndex((s) => (s.email || '').toLowerCase() === cleanEmail);
+    if (idx >= 0) {
+      inMemorySubscribers.splice(idx, 1);
+    }
+    res.json({ ok: true, deleted: cleanEmail, storage: 'in-memory' });
+  })
+);
+
+// GET /api/subscribers
+app.get(
+  '/api/subscribers',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const result = await pool.query(
+          'SELECT id, email, source, status, subscribed_at FROM subscribers ORDER BY subscribed_at DESC LIMIT 200'
+        );
+        return res.json({ count: result.rows.length, subscribers: result.rows, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL subscribers query failed:', err.message);
+        isDbConnected = false;
+      }
+    }
+
+    res.json({ count: inMemorySubscribers.length, subscribers: inMemorySubscribers, storage: 'in-memory' });
   })
 );
 
@@ -1754,7 +1620,6 @@ app.post(
     const subject = String(req.body.subject || 'General Inquiry').trim();
     const message = String(req.body.message || '').trim();
 
-    // Mandatory validation
     if (!name) {
       return res.status(400).json({ error: 'Please provide your full name' });
     }
@@ -1775,10 +1640,6 @@ app.post(
       createdAt: new Date().toISOString()
     };
 
-    const existingContacts = readJsonFile(CONTACTS_FILE, []);
-    existingContacts.unshift(inquiry);
-    writeJsonFile(CONTACTS_FILE, existingContacts);
-
     if (isDbConnected) {
       try {
         await pool.query(
@@ -1792,12 +1653,32 @@ app.post(
       }
     }
 
-    // Dispatch email notification to store owner (support@perfumezone.uk)
+    inMemoryContacts.unshift(inquiry);
+
     sendContactInquiryEmail(inquiry).catch((err) => {
       console.warn('[Contact Email Error]', err.message);
     });
 
-    res.status(201).json({ ok: true, id: inquiry.id, message: 'Your message has been sent successfully.' });
+    res.status(201).json({ ok: true, id: inquiry.id, message: 'Your message has been sent successfully.', storage: isDbConnected ? 'postgresql' : 'in-memory' });
+  })
+);
+
+// DELETE /api/contacts/:id (Delete contact message from PostgreSQL)
+app.delete(
+  '/api/contacts/:id',
+  wrap(async (req, res) => {
+    const { id } = req.params;
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM contacts WHERE id = $1', [id]);
+        return res.json({ ok: true, deleted: id, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL contact delete notice:', err.message);
+      }
+    }
+    const idx = inMemoryContacts.findIndex((c) => c.id === id);
+    if (idx >= 0) inMemoryContacts.splice(idx, 1);
+    res.json({ ok: true, deleted: id, storage: 'in-memory' });
   })
 );
 
@@ -1814,7 +1695,6 @@ app.post(
     const estimatedOrderValue = String(req.body.estimatedOrderValue || '').trim();
     const message = String(req.body.message || '').trim();
 
-    // Mandatory validation
     if (!businessName) {
       return res.status(400).json({ error: 'Please provide your company or registered business name' });
     }
@@ -1841,10 +1721,6 @@ app.post(
       createdAt: new Date().toISOString()
     };
 
-    const existingWholesale = readJsonFile(WHOLESALE_FILE, []);
-    existingWholesale.unshift(application);
-    writeJsonFile(WHOLESALE_FILE, existingWholesale);
-
     if (isDbConnected) {
       try {
         await pool.query(
@@ -1868,50 +1744,36 @@ app.post(
       }
     }
 
-    // Dispatch email notification to store owner (support@perfumezone.uk)
+    inMemoryWholesale.unshift(application);
+
     sendWholesaleInquiryEmail(application).catch((err) => {
       console.warn('[Wholesale Email Error]', err.message);
     });
 
-    res.status(201).json({ ok: true, id: application.id, message: 'Trade application received successfully.' });
+    res.status(201).json({ ok: true, id: application.id, message: 'Trade application received successfully.', storage: isDbConnected ? 'postgresql' : 'in-memory' });
   })
 );
 
-// DELETE /api/newsletter/:email
+// DELETE /api/wholesale/:id (Delete wholesale trade application from PostgreSQL)
 app.delete(
-  '/api/newsletter/:email',
+  '/api/wholesale/:id',
   wrap(async (req, res) => {
-    const cleanEmail = decodeURIComponent(req.params.email || '').trim().toLowerCase();
-    const idx = inMemorySubscribers.findIndex((s) => (s.email || '').toLowerCase() === cleanEmail);
-    if (idx >= 0) {
-      inMemorySubscribers.splice(idx, 1);
-      syncSubscribersFile();
-    }
-    res.json({ ok: true });
-  })
-);
-
-// GET /api/subscribers
-app.get(
-  '/api/subscribers',
-  wrap(async (req, res) => {
+    const { id } = req.params;
     if (isDbConnected) {
       try {
-        const result = await pool.query(
-          'SELECT id, email, source, status, subscribed_at FROM subscribers ORDER BY subscribed_at DESC LIMIT 100'
-        );
-        return res.json({ count: result.rows.length, subscribers: result.rows });
+        await pool.query('DELETE FROM wholesale_applications WHERE id = $1', [id]);
+        return res.json({ ok: true, deleted: id, storage: 'postgresql' });
       } catch (err) {
-        console.warn('PostgreSQL subscribers query failed:', err.message);
-        isDbConnected = false;
+        console.warn('PostgreSQL wholesale delete notice:', err.message);
       }
     }
-
-    res.json({ count: inMemorySubscribers.length, subscribers: inMemorySubscribers });
+    const idx = inMemoryWholesale.findIndex((w) => w.id === id);
+    if (idx >= 0) inMemoryWholesale.splice(idx, 1);
+    res.json({ ok: true, deleted: id, storage: 'in-memory' });
   })
 );
 
-// GET /api/cms
+// GET /api/cms (Read site content from PostgreSQL site_content table)
 app.get(
   '/api/cms',
   wrap(async (req, res) => {
@@ -1929,12 +1791,11 @@ app.get(
         console.warn('PostgreSQL CMS query notice:', err.message);
       }
     }
-    const cms = readJsonObjectFile(CMS_FILE, {});
-    res.json(cms);
+    res.json(inMemoryCms);
   })
 );
 
-// POST /api/cms
+// POST /api/cms (Save site content to PostgreSQL site_content table)
 app.post(
   '/api/cms',
   wrap(async (req, res) => {
@@ -1942,9 +1803,8 @@ app.post(
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
       return res.status(400).json({ error: 'Invalid CMS payload' });
     }
-    const current = readJsonObjectFile(CMS_FILE, {});
-    const merged = { ...current, ...incoming };
-    writeJsonFile(CMS_FILE, merged);
+
+    Object.assign(inMemoryCms, incoming);
 
     if (isDbConnected) {
       try {
@@ -1961,7 +1821,7 @@ app.post(
       }
     }
 
-    res.json({ ok: true, cms: merged });
+    res.json({ ok: true, cms: inMemoryCms, storage: 'postgresql' });
   })
 );
 
@@ -2061,8 +1921,7 @@ app.get(
         console.warn('PostgreSQL contacts query notice:', err.message);
       }
     }
-    const list = readJsonFile(CONTACTS_FILE, []);
-    res.json({ contacts: list, storage: 'file-json' });
+    res.json({ contacts: inMemoryContacts, storage: 'in-memory' });
   })
 );
 
@@ -2078,8 +1937,125 @@ app.get(
         console.warn('PostgreSQL wholesale applications query notice:', err.message);
       }
     }
-    const list = readJsonFile(WHOLESALE_FILE, []);
-    res.json({ applications: list, storage: 'file-json' });
+    res.json({ applications: inMemoryWholesale, storage: 'in-memory' });
+  })
+);
+
+// GET /api/discounts (Promotions from PostgreSQL)
+app.get(
+  '/api/discounts',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const rows = await pool.query('SELECT * FROM category_discounts ORDER BY created_at DESC');
+        const normalized = rows.rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          categories: Array.isArray(r.categories) ? r.categories : ['all'],
+          category: Array.isArray(r.categories) ? r.categories.join(', ') : 'all',
+          type: r.type === 'flat' ? 'flat' : 'percent',
+          value: Number(r.value || 0),
+          active: r.active !== false,
+          createdAt: r.created_at
+        }));
+        return res.json({ discounts: normalized, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL discounts query notice:', err.message);
+      }
+    }
+    res.json({ discounts: [], storage: 'local' });
+  })
+);
+
+// POST /api/discounts
+app.post(
+  '/api/discounts',
+  wrap(async (req, res) => {
+    const d = req.body || {};
+    const id = d.id || ('disc_' + Date.now());
+    const cats = Array.isArray(d.categories) ? d.categories : [d.category || 'all'];
+    if (isDbConnected) {
+      try {
+        await pool.query(
+          `INSERT INTO category_discounts (id, title, categories, type, value, active, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NOW())
+           ON CONFLICT (id) DO UPDATE SET
+             title = EXCLUDED.title,
+             categories = EXCLUDED.categories,
+             type = EXCLUDED.type,
+             value = EXCLUDED.value,
+             active = EXCLUDED.active`,
+          [id, d.title || 'Promotion', cats, d.type || 'percent', Number(d.value || 0), d.active !== false]
+        );
+        return res.json({ ok: true, id, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL save discount error:', err.message);
+      }
+    }
+    res.json({ ok: true, id, storage: 'local' });
+  })
+);
+
+// DELETE /api/discounts/:id
+app.delete(
+  '/api/discounts/:id',
+  wrap(async (req, res) => {
+    const { id } = req.params;
+    if (isDbConnected) {
+      try {
+        await pool.query('DELETE FROM category_discounts WHERE id = $1', [id]);
+      } catch (err) {
+        console.warn('PostgreSQL delete discount error:', err.message);
+      }
+    }
+    res.json({ ok: true });
+  })
+);
+
+// GET /api/navigation (Navbar megamenu from PostgreSQL)
+app.get(
+  '/api/navigation',
+  wrap(async (req, res) => {
+    if (isDbConnected) {
+      try {
+        const rows = await pool.query('SELECT * FROM navigation_items WHERE is_active = TRUE ORDER BY menu_section, sort_order ASC');
+        return res.json({ items: rows.rows, storage: 'postgresql' });
+      } catch (err) {
+        console.warn('PostgreSQL navigation query notice:', err.message);
+      }
+    }
+    res.json({ items: [], storage: 'local' });
+  })
+);
+
+// POST /api/navigation
+app.post(
+  '/api/navigation',
+  wrap(async (req, res) => {
+    const { items } = req.body || {};
+    if (isDbConnected && Array.isArray(items)) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('TRUNCATE navigation_items RESTART IDENTITY');
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          await client.query(
+            `INSERT INTO navigation_items (menu_section, label, url, sort_order, is_active)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [item.menu_section || 'brands', item.label, item.url || item.path || item.to, i + 1, item.is_active !== false]
+          );
+        }
+        await client.query('COMMIT');
+        return res.json({ ok: true, count: items.length, storage: 'postgresql' });
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => { });
+        console.warn('PostgreSQL navigation save error:', err.message);
+      } finally {
+        client.release();
+      }
+    }
+    res.json({ ok: true });
   })
 );
 

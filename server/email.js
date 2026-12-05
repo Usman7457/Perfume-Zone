@@ -5,13 +5,12 @@ import nodemailer from 'nodemailer';
  * Default placeholders are provided in .env
  */
 export function getMailTransporter() {
-  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const host = process.env.SMTP_HOST || 'perfumezone.uk';
   const port = Number(process.env.SMTP_PORT || 465);
   const secure = process.env.SMTP_SECURE === 'true' || port === 465;
   const user = process.env.SMTP_USER || 'support@perfumezone.uk';
-  // Strip spaces if user provided Google App Password with spaces (e.g. "abcd efgh ijkl mnop")
   const rawPass = process.env.SMTP_PASS || '';
-  const pass = rawPass.replace(/\s+/g, '');
+  const pass = host.includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass.trim();
 
   return nodemailer.createTransport({
     host,
@@ -99,8 +98,7 @@ export async function sendOrderConfirmationEmail(order) {
     order.paymentPlatform ||
     (order.paymentMethod === 'googlepay' ? 'Google Pay (UK)' :
       order.paymentMethod === 'paypal' ? 'PayPal Express' :
-        order.paymentMethod === 'klarna' ? 'Klarna (Pay in 3)' :
-          order.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Stripe / Credit & Debit Card');
+        order.paymentMethod === 'klarna' ? 'Klarna (Pay in 3)' : 'Stripe / Credit & Debit Card');
 
   const itemsRowsHtml = (Array.isArray(order.items) ? order.items : [])
     .map(

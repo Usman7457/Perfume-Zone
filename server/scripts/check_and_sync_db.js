@@ -23,7 +23,9 @@ const client = new Client({
   port: Number(process.env.DB_PORT) || 5432,
   user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || '12345',
-  database: process.env.DB_NAME || 'perfumezone'
+  database: process.env.DB_NAME || 'perfumezone',
+  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  connectionTimeoutMillis: 15000
 });
 
 try {
